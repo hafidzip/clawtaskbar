@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
 import { X } from 'lucide-react';
 import { motion, AnimatePresence, useMotionValue, useAnimationFrame } from 'motion/react';
-import { useAvailableAgents, usePython, usePythonEvent, useSnapshot, useGlobal, generateIdFromString, type IAgent, type MessageState } from '../openchad-react/index';
-import { useDatabaseImpl } from '../openchad-react/components/useDatabase';
-import { Workspace } from '../openchad-react/utils/state';
-import { plainToBlocks } from '../openchad-react/components/composer';
+import { useAvailableAgents, usePython, usePythonEvent, useSnapshot, useGlobal, generateIdFromString, type IAgent } from './index';
+import { useDatabaseImpl } from './components/useDatabase';
+import { Workspace } from './utils/state';
+import { plainToBlocks } from './components/composer';
+import clsx from 'clsx';
 
 //  Character Registry 
 
@@ -218,16 +219,14 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
     // Must match the key used in MessageContainer / Tasks.tsx:
     // generateIdFromString(agent.id + "/" + "message_state"), then useDatabaseImpl (no extra hash).
     const tbName = generateIdFromString((agent.id || '') + "/" + "message_state");
-    const [messageState] = useDatabaseImpl<MessageState>(tbName, {
+    const [messageState] = useDatabaseImpl<any>(tbName, {
         initialValue: {
             title: null,
             activeId: "",
             errorMsg: "",
             initialized: false,
             isStreaming: false,
-            dontStop: true,
             context: "",
-            isRead: true,
         }
     });
     const isStreaming = !!messageState?.isStreaming;
@@ -236,7 +235,7 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
     const x = useMotionValue(initialX.current);
     const xRef = useRef(initialX.current);
 
-    const [currentState, setCurrentState] = useState<'walk' | 'attack' | "done">('walk');
+    const [currentState, setCurrentState] = useState<'walk' | 'attack' | 'done'>('walk');
     const [direction, setDirection] = useState<'left' | 'right'>(Math.random() > 0.5 ? 'right' : 'left');
     const [targetX, setTargetX] = useState(initialX.current);
     const [speed, setSpeed] = useState(25 + Math.random() * 25);
@@ -244,6 +243,7 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
     const [userDismissed, setUserDismissed] = useState(false);
     const [spawnTrigger, setSpawnTrigger] = useState(0); // bumped to force-respawn queue during attack
     const [showBubble, setShowBubble] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(false);
     const [prefixIndex, setPrefixIndex] = useState(0);
     const [dummyEnemies, setDummyEnemies] = useState<DummyEnemy[]>([]);
     const [damageNumbers, setDamageNumbers] = useState<DamageNumber[]>([]);
@@ -251,22 +251,23 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const ctxRef = useRef<CanvasRenderingContext2D | null>(null); // cached context
     const bubblePrefixTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const bubbleAutoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [images, setImages] = useState<SpriteSet | null>(null);
 
     //  State refs (sync'd each render so the animation loop can read them without stale closures)
-    const currentStateRef = useRef(currentState);   currentStateRef.current = currentState;
-    const directionRef    = useRef(direction);       directionRef.current    = direction;
-    const targetXRef      = useRef(targetX);         targetXRef.current      = targetX;
-    const speedRef        = useRef(speed);           speedRef.current        = speed;
+    const currentStateRef = useRef(currentState); currentStateRef.current = currentState;
+    const directionRef = useRef(direction); directionRef.current = direction;
+    const targetXRef = useRef(targetX); targetXRef.current = targetX;
+    const speedRef = useRef(speed); speedRef.current = speed;
 
     //  Animation / Combat refs (mutated directly inside the frame loop — never trigger re-renders)
-    const frameIndexRef    = useRef(0);
+    const frameIndexRef = useRef(0);
     const lastFrameTimeRef = useRef(0);
     // facingRef is the GROUND TRUTH for sprite direction.
     // Always updated synchronously inside useAnimationFrame — never lags a React render.
-    const facingRef        = useRef<'left' | 'right'>('right');
-    const enemyQueueRef    = useRef<QueuedEnemy[]>([]);
-    const hitProcessedRef  = useRef(false);
+    const facingRef = useRef<'left' | 'right'>('right');
+    const enemyQueueRef = useRef<QueuedEnemy[]>([]);
+    const hitProcessedRef = useRef(false);
 
     const ATTACK_PREFIXES = ['Working on', 'Processing', 'Executing', 'Handling', 'Running'];
 
@@ -313,32 +314,77 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
         setDirection(newDir);
     }, [containerWidth, characterConfig]);
 
-    // Sync character state with database streaming status
+    // Sync character state with database streaming status (or cycle randomly if dummy)
     // Show/hide bubble and cycle prefixes when entering/leaving attack state
     useEffect(() => {
-        setCurrentState(isStreaming ? 'attack' : 'walk');
-        if (isStreaming) {
-            setPrefixIndex(0);
-            setShowBubble(true);
-            bubblePrefixTimerRef.current = setInterval(() => {
-                setPrefixIndex(p => (p + 1) % ATTACK_PREFIXES.length);
-            }, 2200);
+        if (agent.id && agent.id.startsWith('dummy-')) {
+            const states: ('walk' | 'attack' | 'done')[] = ['walk', 'attack', 'done'];
+            let timer: ReturnType<typeof setTimeout>;
+
+            const runTransition = () => {
+                const nextState = states[Math.floor(Math.random() * states.length)];
+                setCurrentState(nextState);
+
+                if (nextState === 'attack') {
+                    setPrefixIndex(0);
+                    setShowBubble(true);
+                    if (bubblePrefixTimerRef.current) {
+                        clearInterval(bubblePrefixTimerRef.current);
+                    }
+                    bubblePrefixTimerRef.current = setInterval(() => {
+                        setPrefixIndex(p => (p + 1) % ATTACK_PREFIXES.length);
+                    }, 2200);
+                } else {
+                    setShowBubble(false);
+                    if (bubblePrefixTimerRef.current) {
+                        clearInterval(bubblePrefixTimerRef.current);
+                        bubblePrefixTimerRef.current = null;
+                    }
+                    if (nextState === 'walk') {
+                        startNewWalk();
+                    }
+                }
+
+                // Random delay between 20000ms and 30000ms
+                const nextDelay = 50000 + Math.random() * 25000;
+                timer = setTimeout(runTransition, nextDelay);
+            };
+
+            // Start first transition after a short delay
+            timer = setTimeout(runTransition, 2000);
+
+            return () => {
+                clearTimeout(timer);
+                if (bubblePrefixTimerRef.current) {
+                    clearInterval(bubblePrefixTimerRef.current);
+                    bubblePrefixTimerRef.current = null;
+                }
+            };
         } else {
-            setShowBubble(false);
-            if (bubblePrefixTimerRef.current) {
-                clearInterval(bubblePrefixTimerRef.current);
-                bubblePrefixTimerRef.current = null;
+            setCurrentState(isStreaming ? 'attack' : 'walk');
+            if (isStreaming) {
+                setPrefixIndex(0);
+                setShowBubble(true);
+                bubblePrefixTimerRef.current = setInterval(() => {
+                    setPrefixIndex(p => (p + 1) % ATTACK_PREFIXES.length);
+                }, 2200);
+            } else {
+                setShowBubble(false);
+                if (bubblePrefixTimerRef.current) {
+                    clearInterval(bubblePrefixTimerRef.current);
+                    bubblePrefixTimerRef.current = null;
+                }
+                startNewWalk();
             }
-            startNewWalk();
+            return () => {
+                if (bubblePrefixTimerRef.current) {
+                    clearInterval(bubblePrefixTimerRef.current);
+                    bubblePrefixTimerRef.current = null;
+                }
+            };
         }
-        return () => {
-            if (bubblePrefixTimerRef.current) {
-                clearInterval(bubblePrefixTimerRef.current);
-                bubblePrefixTimerRef.current = null;
-            }
-        };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isStreaming, startNewWalk]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isStreaming, startNewWalk, agent.id]);
 
     //  Ensure walk target is set on initial mount
     useEffect(() => {
@@ -387,9 +433,9 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
         );
 
         const isCrit = Math.random() > 0.6;
-        const value  = isCrit ? Math.floor(120 + Math.random() * 80) : Math.floor(40 + Math.random() * 50);
-        const dmgId  = Math.random().toString(36).substring(2, 9);
-        const dmgX   = facingRef.current === 'right' ? 42 : -14;
+        const value = isCrit ? Math.floor(120 + Math.random() * 80) : Math.floor(40 + Math.random() * 50);
+        const dmgId = Math.random().toString(36).substring(2, 9);
+        const dmgX = facingRef.current === 'right' ? 42 : -14;
 
         setDamageNumbers(prev => [...prev, {
             id: dmgId, value, isCrit,
@@ -411,7 +457,7 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
         }
 
         // Queue invariant: [current(visible), lookahead(invisible)]
-        const first  = makeEnemy();
+        const first = makeEnemy();
         const second = makeEnemy();
         enemyQueueRef.current = [first, second];
 
@@ -451,11 +497,13 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
             }
         }
 
-        // 2. Advance animation frame (always ticks — never pauses)
-        const frames    = currentStateRef.current === 'attack' ? images.attack : images.walk;
+        // 2. Advance animation frame (always ticks — never pauses, unless state is 'done')
+        const frames = currentStateRef.current === 'attack' ? images.attack : images.walk;
         const msPerFrame = currentStateRef.current === 'attack' ? 70 : 100;
 
-        if (time - lastFrameTimeRef.current >= msPerFrame) {
+        if (currentStateRef.current === 'done') {
+            frameIndexRef.current = 0; // standing/idle frame
+        } else if (time - lastFrameTimeRef.current >= msPerFrame) {
             lastFrameTimeRef.current = time;
             frameIndexRef.current = (frameIndexRef.current + 1) % frames.length;
 
@@ -533,21 +581,48 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
         }
     }, [containerWidth, currentState, startNewWalk, x]);
 
+    //  Auto-close bubble after 3s when attack state and not hovering
+    useEffect(() => {
+        if (bubbleAutoCloseTimerRef.current) {
+            clearTimeout(bubbleAutoCloseTimerRef.current);
+            bubbleAutoCloseTimerRef.current = null;
+        }
+        if (showBubble && !isHovered) {
+            bubbleAutoCloseTimerRef.current = setTimeout(() => {
+                setShowBubble(false);
+                // intentionally NOT setting userDismissed — only X-click sets that.
+                // This allows hover to re-show the bubble after auto-close.
+            }, 6000);
+        }
+        return () => {
+            if (bubbleAutoCloseTimerRef.current) {
+                clearTimeout(bubbleAutoCloseTimerRef.current);
+                bubbleAutoCloseTimerRef.current = null;
+            }
+        };
+    }, [showBubble, isHovered]);
+
     //  Cleanup
     useEffect(() => () => {
         if (bubblePrefixTimerRef.current) clearInterval(bubblePrefixTimerRef.current);
+        if (bubbleAutoCloseTimerRef.current) clearTimeout(bubbleAutoCloseTimerRef.current);
     }, []);
 
-    //  Re-show bubble on hover while streaming (after user dismissed it with X)
+    //  Re-show bubble on hover (after user dismissed it with X or if not streaming)
     //  Guard: don't re-show immediately if user just clicked X (userDismissed clears on real onMouseLeave)
     useEffect(() => {
-        if (isHovered && isStreaming && !userDismissed) {
+        if (isHovered && !userDismissed && currentState === 'attack') {
             setShowBubble(true);
+        } else if (currentState !== 'attack') {
+            setShowBubble(false);
         }
-    }, [isHovered, isStreaming, userDismissed]);
+    }, [isHovered, currentState, userDismissed]);
 
-    //  Click handler — just navigate, no bubble
+    //  Click handler — just navigate, no bubble (or do nothing if dummy)
     const handleClick = useCallback(() => {
+        if (agent.id && agent.id.startsWith('dummy-')) {
+            return;
+        }
         if (currentState === 'attack') {
             setSpawnTrigger(p => p + 1); // force-respawn the enemy queue
         }
@@ -556,22 +631,69 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
         }
     }, [currentState, agent.id, setChatId]);
 
+    const zIndex = isExpanded ? 200 : isHovered ? 100 : (currentState === 'done' ? 50 : 10);
+
     return (
-        <div className="absolute bottom-9 h-11" style={{ pointerEvents: 'auto' }}>
+        <div className="absolute bottom-9 h-11" style={{ pointerEvents: 'auto', zIndex }}>
             <motion.div
                 style={{ x, position: 'relative', width: 44, height: 44 }}
-                animate={isHovered ? { y: -2, scale: 1.05 } : { y: 0, scale: 1 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                animate={{
+                    y: isHovered ? -2 : 0,
+                    scale: isHovered ? 1.05 : 1,
+                    filter: currentState === 'done'
+                        ? [
+                            'drop-shadow(0 0 2px rgba(16, 185, 129, 0.95)) drop-shadow(0 0 4px rgba(16, 185, 129, 0.6))',
+                            'drop-shadow(0 0 0.5px rgba(16, 185, 129, 0.3)) drop-shadow(0 0 1px rgba(16, 185, 129, 0.15))',
+                            'drop-shadow(0 0 2px rgba(16, 185, 129, 0.95)) drop-shadow(0 0 4px rgba(16, 185, 129, 0.6))'
+                        ]
+                        : 'drop-shadow(0 0 0px rgba(16, 185, 129, 0))'
+                }}
+                transition={{
+                    filter: currentState === 'done'
+                        ? { repeat: Infinity, duration: 2, ease: 'easeInOut' }
+                        : { duration: 0.3 },
+                    y: { type: 'spring', stiffness: 400, damping: 25 },
+                    scale: { type: 'spring', stiffness: 400, damping: 25 }
+                }}
                 onMouseEnter={() => setIsHovered(true)}
-                onMouseLeave={() => { setIsHovered(false); setUserDismissed(false); }}
+                onMouseLeave={() => { setIsHovered(false); setUserDismissed(false); setIsExpanded(false); }}
                 onClick={handleClick}
                 className="cursor-pointer select-none"
+                data-tauri-cursor-region="true"
             >
+                {/* Name Tag on Hover */}
+                {isHovered && (
+                    <div
+                        className="absolute left-5 bottom-9 bg-zinc-900/90 text-zinc-100 px-2 py-0.5 rounded-md text-[9px] font-semibold border border-zinc-800/70 backdrop-blur-sm shadow-md whitespace-nowrap z-50"
+                        style={{ transform: 'translateX(-50%)' }}
+                        data-tauri-cursor-region="true"
+                    >
+                        {agent.name || 'ChadBot'}
+                    </div>
+                )}
+                {/* Name Tag on Hover */}
+                {isHovered && (
+                    <div
+                        className="absolute left-5 bottom-9 bg-zinc-900/90 text-zinc-100 px-2 py-0.5 rounded-md text-[9px] font-semibold border border-zinc-800/70 backdrop-blur-sm shadow-md whitespace-nowrap z-50"
+                        style={{ transform: 'translateX(-50%)' }}
+                        data-tauri-cursor-region="true"
+                    >
+                        {agent.name || 'ChadBot'}
+                    </div>
+                )}
                 {/* Speech Bubble — visible only during attack/streaming */}
                 {showBubble && (
                     <div
-                        className="absolute left-5 bottom-[45px] bg-zinc-950/95 dark:bg-black/95 text-zinc-100 border border-zinc-800/80 px-3 py-1.5 rounded-xl shadow-2xl text-[10px] font-medium backdrop-blur-md whitespace-nowrap z-50 flex items-center gap-1.5 max-w-[160px]"
-                        style={{ transform: 'translateX(-50%)' }}
+                        className={clsx(
+                            isExpanded ? "z-50" : "z-40",
+                            "absolute left-5 bottom-[50px] bg-zinc-950/95 dark:bg-black/95 text-zinc-100 border border-zinc-800/80 px-3 py-1.5 rounded-xl shadow-2xl text-[10px] font-medium backdrop-blur-md flex items-center gap-1.5 min-w-[150px] whitespace-normal")
+                        }
+                        style={{ transform: 'translateX(-50%)', cursor: 'pointer' }}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setIsExpanded(prev => !prev);
+                        }}
+                        data-tauri-cursor-region="true"
                     >
                         <AnimatePresence mode="wait">
                             <motion.span
@@ -580,18 +702,27 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
                                 animate={{ opacity: 1, y: 0 }}
                                 exit={{ opacity: 0, y: -4 }}
                                 transition={{ duration: 0.25 }}
-                                className="flex items-center gap-1 truncate"
+                                className={`flex gap-1 w-full ${isExpanded ? 'flex-wrap items-start' : 'items-center'}`}
                             >
                                 <span className="text-amber-400 shrink-0">{ATTACK_PREFIXES[prefixIndex]}…</span>
-                                <span className="truncate opacity-80">{truncatedQuery}</span>
+                                <span className={`opacity-80 transition-all ${isExpanded ? 'break-words max-w-[210px]' : 'truncate max-w-[140px]'}`}>
+                                    {isExpanded ? ((agent as any).query || 'task') : truncatedQuery}
+                                </span>
                             </motion.span>
                         </AnimatePresence>
-                        {/* Dismiss button — only visible when hovering the sprite and isStreaming */}
-                        {isHovered && isStreaming && (
+                        {/* Dismiss button — only visible when hovering the sprite */}
+                        {isHovered && (
                             <button
-                                onClick={e => { e.stopPropagation(); setShowBubble(false); setUserDismissed(true); setIsHovered(false); }}
+                                onClick={e => {
+                                    e.stopPropagation();
+                                    setShowBubble(false);
+                                    setUserDismissed(true);
+                                    setIsHovered(false);
+                                    setIsExpanded(false);
+                                }}
                                 className="shrink-0 ml-0.5 p-0.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors cursor-pointer"
                                 style={{ lineHeight: 0 }}
+                                data-tauri-cursor-region="true"
                             >
                                 <X size={10} strokeWidth={2.5} />
                             </button>
@@ -600,15 +731,7 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
                     </div>
                 )}
 
-                {/* Name Tag on Hover */}
-                {isHovered && (
-                    <div
-                        className="absolute left-5 bottom-9 bg-zinc-900/90 text-zinc-100 px-2 py-0.5 rounded-md text-[9px] font-semibold border border-zinc-800/70 backdrop-blur-sm shadow-md whitespace-nowrap z-50"
-                        style={{ transform: 'translateX(-50%)' }}
-                    >
-                        {agent.name || 'ChadBot'}
-                    </div>
-                )}
+
 
                 {/* Dummy Enemies */}
                 <AnimatePresence>
@@ -640,14 +763,14 @@ const PatrollingAgent = memo(function PatrollingAgent({ agent, containerWidth }:
 
 function useAvailableTasks() {
     const { pyInvoke } = usePython();
+    const workspace = "global"
     const { agents } = useAvailableAgents();
     const [tasks, setTasks] = useState<IAgent[]>([]);
     const [isLoading, setLoading] = useState(true);
 
-
     const fetchTasks = useCallback(async (cancelledRef?: { current: boolean }) => {
         try {
-            const db = "global";
+            const db = workspace;
             const res: any = await pyInvoke('sqlite', {
                 db,
                 command: 'query',
@@ -662,10 +785,10 @@ function useAvailableTasks() {
             const list: IAgent[] = rows.map((row: any) => {
                 try {
                     const m = JSON.parse(row.metadata);
-                    
+
                     const agentId = m.agent || 'villager';
                     let agentName = 'ChadBot';
-                    
+
                     if (CHARACTER_REGISTRY[agentId.toLowerCase()]) {
                         agentName = CHARACTER_REGISTRY[agentId.toLowerCase()].name;
                     } else {
@@ -715,9 +838,9 @@ function useAvailableTasks() {
 
             if (!cancelledRef || !cancelledRef.current) {
                 setTasks(prev => {
-                    if (prev.length === list.length && prev.every((item, i) => 
-                        item.id === list[i].id && 
-                        item.name === list[i].name && 
+                    if (prev.length === list.length && prev.every((item, i) =>
+                        item.id === list[i].id &&
+                        item.name === list[i].name &&
                         item.icon === list[i].icon &&
                         (item as any).agent === (list[i] as any).agent &&
                         (item as any).query === (list[i] as any).query
@@ -735,23 +858,22 @@ function useAvailableTasks() {
     }, [pyInvoke, agents]);
 
     useEffect(() => {
-        const dbName = "global";
+        const dbName = workspace;
         let active = true;
 
         pyInvoke('db_subscribe', { db: dbName, table: 'tasks' })
             .then(() => {
                 if (active) fetchTasks();
             })
-            .catch(() => {});
+            .catch(() => { });
 
         return () => {
             active = false;
-            pyInvoke('db_unsubscribe', { db: dbName, table: 'tasks' }).catch(() => {});
+            pyInvoke('db_unsubscribe', { db: dbName, table: 'tasks' }).catch(() => { });
         };
-    }, [fetchTasks, pyInvoke]);
+    }, [workspace, fetchTasks, pyInvoke]);
 
-    const dbName = "global";
-    usePythonEvent(`db_changed:${dbName}.tasks`, () => {
+    usePythonEvent(`db_changed:${workspace}.tasks`, () => {
         fetchTasks();
     });
 
@@ -784,16 +906,23 @@ export default function TaskBarAgent() {
         return () => window.removeEventListener('resize', measure);
     }, []);
 
-    const activeAgents = useMemo(() =>
-        tasks?.length ? tasks : [],
-        [tasks]
-    );
+    const activeAgents = useMemo(() => {
+        if (!tasks || tasks.length === 0) {
+            return Array.from({ length: 150 }, (_, i) => ({
+                id: `dummy-${i + 1}`,
+                name: `Patrolling Agent ${i + 1}`,
+                agent: 'villager',
+                query: `placeholder task ${i + 1}`
+            }));
+        }
+        return tasks;
+    }, [tasks]);
 
     return (
         <div
             ref={containerRef}
             id="agent-floor"
-            className="fixed bottom-0 left-0 w-full h-11 bg-zinc-950/[0.01] dark:bg-black/[0.01] border-t border-zinc-500/[0.05] backdrop-blur-[1px] pointer-events-none z-50 overflow-visible"
+            className="fixed bottom-0 left-0 w-full h-12 pointer-events-none z-50 overflow-visible"
         >
             {activeAgents.map(agent => (
                 <PatrollingAgent key={agent.id ?? 'default'} agent={agent} containerWidth={width} />

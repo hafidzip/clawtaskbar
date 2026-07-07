@@ -46,6 +46,7 @@ import Chat from './components/chat'
 import type { Model } from './utils'
 import { useDatabaseImpl } from './components/useDatabase'
 import { sha256 } from 'js-sha256'
+import TaskBarAgent from './TaskBarAgent'
 
 
 export type OverlayApps = {
@@ -471,14 +472,12 @@ export type Task = {
 export default function ContainerOverlayApp(
     {
         Repository,
-        Apps,
         CustomMenu,
         AppRegistry = []
     }
         :
         {
             Repository?: string,
-            Apps: OverlayApps[],
             AppRegistry?: AppRegistry[],
             CustomMenu?: React.JSX.Element
         }) {
@@ -498,7 +497,7 @@ export default function ContainerOverlayApp(
     const [showLocalModelDialog, setShowLocalModelDialog] = useGlobal('showLocalModelDialog', { initialValue: false })
     const [showCustomEndpointDialog, setShowCustomEndpointDialog] = useGlobal('showCustomEndpointDialog', { initialValue: false })
     const [setupModel, setSetupModel] = useState(false);
-    const [appsState, setAppsState] = useGlobal("overlay-apps", { initialValue: Apps });
+    const [appsState, setAppsState] = useGlobal<OverlayApps[]>("overlay-apps", { initialValue: [] });
     const [isLoaded, setIsLoaded] = useState(false);
     const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -542,38 +541,12 @@ export default function ContainerOverlayApp(
                     return JSON.stringify(appsList.map(({ App, ...rest }) => rest));
                 };
 
-                const currentDefaultsStr = serializeDefaults(Apps);
                 const defaultsRow = savedApps.find(row => row.id === 'defaults');
                 const activeRow = savedApps.find(row => row.id === '1');
-
-                // 3. Reset defaults/active if empty, or if Apps default config was updated
-                if (!defaultsRow || defaultsRow.data !== currentDefaultsStr) {
-                    await pyInvoke("sqlite", {
-                        db: "global",
-                        table: "apps",
-                        command: "execute",
-                        sql: `INSERT OR REPLACE INTO apps (id, data) VALUES (?, ?)`,
-                        params: ['defaults', currentDefaultsStr]
-                    });
-                    await pyInvoke("sqlite", {
-                        db: "global",
-                        table: "apps",
-                        command: "execute",
-                        sql: `INSERT OR REPLACE INTO apps (id, data) VALUES (?, ?)`,
-                        params: ['1', JSON.stringify(Apps)]
-                    });
-                    setAppsState(Apps);
-                } else if (activeRow) {
+                if (activeRow) {
                     // Parse saved apps state and restore the component mappings
                     const parsed = JSON.parse(activeRow.data) as any[];
                     const loadedApps = parsed.map((item: any) => {
-                        const defaultApp = Apps.find(a => a.id === item.id);
-                        if (defaultApp) {
-                            return {
-                                ...item,
-                                App: defaultApp.App
-                            };
-                        }
                         if (item.appname) {
                             const registryApp = AppRegistry.find(r => r.name === item.appname);
                             if (registryApp) {
@@ -677,7 +650,7 @@ export default function ContainerOverlayApp(
     }, [setAppsState]);
 
     const duplicateApp = useCallback((id: string) => {
-        const originalApp = appsStateRef.current.find(a => a.id === id);
+        const originalApp = appsStateRef.current.find((a : OverlayApps) => a.id === id);
         if (!originalApp) return;
 
         const newId = uuidv4();
@@ -852,7 +825,7 @@ export default function ContainerOverlayApp(
     const handleMenuAction = useCallback((id: string, action: string) => {
         switch (action) {
             case 'edit': {
-                const item = appsStateRef.current.find(a => a.id === id);
+                const item = appsStateRef.current.find((a : OverlayApps) => a.id === id);
                 if (!item) break;
                 if (item.html) {
                     setAddSourceContent(item.html);
@@ -1081,7 +1054,7 @@ export default function ContainerOverlayApp(
             currentMonitor().then((monitor) => {
                 if (monitor) {
                     const { width, height } = monitor.size;
-                    console.warn("width",width,"height",height);
+                    console.warn("width", width, "height", height);
                     // First set size and position
                     win.setSize(new LogicalSize(width, height))
                         .then(() => win.setPosition(new LogicalPosition(0, 0)))
@@ -1500,7 +1473,7 @@ export default function ContainerOverlayApp(
                                     children: null,
                                     separator: false,
                                     trigger: () => {
-                                        setAppsState(appsState => [...appsState, {
+                                        setAppsState((appsState: OverlayApps[]) => [...appsState, {
                                             id: uuidv4(),
                                             appname: app.name,
                                             ...(app.dialogLabel && { dialogLabel: app.dialogLabel }),
@@ -1907,6 +1880,7 @@ export default function ContainerOverlayApp(
                     </div>
                 </DialogContent>
             </DialogUI>}
+            <TaskBarAgent />
         </div>
     )
 }
