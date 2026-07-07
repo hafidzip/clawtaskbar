@@ -23,7 +23,7 @@ alwaysOnTop = true
 skipTaskbar = true
 focusable = false       
 shadow = false
-contentProtected = true
+# contentProtected = true
 
 # maximized = true
 
