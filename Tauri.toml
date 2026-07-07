@@ -17,13 +17,13 @@ dragDropEnabled = true
 devtools = false
 
 # Overlay-specific settings
-# resizable = false
+resizable = false
 transparent = true
-# alwaysOnTop = true
-# skipTaskbar = true
-# focusable = false       
-# shadow = false
-# contentProtected = true
+alwaysOnTop = true
+skipTaskbar = true
+focusable = false       
+shadow = false
+contentProtected = true
 
 # maximized = true
 
