@@ -38,22 +38,25 @@ import uuidv4 from './utils/uuid'
 import Markdown from 'react-markdown'
 import rehypeRaw from 'rehype-raw'
 import remarkGfm from 'remark-gfm'
-import Composer from './components/composer'
+import Composer, { type ScheduleInterval } from './components/composer'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import Tasks from './components/Tasks'
-import { useDatabase, generateIdFromString } from './index'
+import { useDatabase, generateIdFromString, type IAgent } from './index'
 import Chat from './components/chat'
 import type { Model } from './utils'
 import { useDatabaseImpl } from './components/useDatabase'
 import { sha256 } from 'js-sha256'
 import TaskBarAgent from './TaskBarAgent'
+import TimerApp from './TimerApp'
+import StopwatchApp from './StopwatchApp'
+import { createTodoListApp, normalizeTodoListMarkdown } from './TodoListApp'
 
 
 export type OverlayApps = {
     dialogLabel?: string,
     dialogEvent?: string,
     id: string;
-    App: React.ComponentType;
+    App: React.ComponentType<any>;
     pos: {
         x: number;
         y: number;
@@ -61,8 +64,9 @@ export type OverlayApps = {
     rotation: number;
     scale: number;
     html?: string;
-    mdx?: string;
     appname?: string;
+    box?: { width: number; height: number; color: string; opacity: number };
+    todo?: string;
     data?: any;
 }
 
@@ -107,30 +111,32 @@ function rehypeStyleToObject() {
     };
 }
 
-function createHtmlSourceApp(html: string): React.ComponentType {
+function createHtmlSourceApp(html: any): React.ComponentType {
+    const safeHtml = typeof html === 'string' ? html : (html ? String(html) : '');
     const HtmlSourceApp = React.memo(() => (
         <div
             className="w-fit h-fit"
-            dangerouslySetInnerHTML={{ __html: html }}
+            dangerouslySetInnerHTML={{ __html: safeHtml }}
         />
     ));
     HtmlSourceApp.displayName = 'HtmlSourceApp';
     return HtmlSourceApp;
 }
 
-function createMdxSourceApp(mdxContent: string): React.ComponentType {
-    const MdxSourceApp = React.memo(() => (
-        <div className="w-fit h-fit prose prose-invert prose-sm max-w-none">
-            <Markdown
-                rehypePlugins={[rehypeRaw, rehypeStyleToObject]}
-                remarkPlugins={[remarkGfm]}
-            >
-                {mdxContent}
-            </Markdown>
-        </div>
+function createBoxApp(width: number, height: number, color: string, opacity: number): React.ComponentType {
+    const BoxApp = React.memo(() => (
+        <div
+            style={{
+                width,
+                height,
+                backgroundColor: color,
+                opacity,
+                borderRadius: 4,
+            }}
+        />
     ));
-    MdxSourceApp.displayName = 'MdxSourceApp';
-    return MdxSourceApp;
+    BoxApp.displayName = 'BoxApp';
+    return BoxApp;
 }
 
 // ============================================================================
@@ -144,7 +150,7 @@ interface OverlayAppItemProps {
     isEditing: boolean;
     isSelected: boolean;
     onSelect: () => void;
-    onUpdate: (id: string, patch: Partial<Pick<OverlayApps, 'pos' | 'rotation' | 'scale'>>) => void;
+    onUpdate: (id: string, patch: Partial<OverlayApps>) => void;
 }
 
 const handles = [
@@ -426,7 +432,20 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
             )}
             {/* Disable pointer events on the inner app when editing so drag works */}
             <div style={{ pointerEvents: isEditing ? 'none' : 'auto' }}>
-                <AppComponent />
+                <AppComponent 
+                    id={app.id} 
+                    data={app.data} 
+                    onUpdateData={(data: any) => {
+                        const patch: Partial<OverlayApps> = { data };
+                        if (app.todo !== undefined) {
+                            patch.todo = data;
+                        }
+                        if (app.html !== undefined) {
+                            patch.html = data;
+                        }
+                        onUpdate(app.id, patch);
+                    }} 
+                />
             </div>
         </div>
     );
@@ -440,6 +459,7 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
         prev.app.rotation === next.app.rotation &&
         prev.app.scale === next.app.scale &&
         prev.app.App === next.app.App &&
+        prev.app.data === next.app.data &&
         prev.isEditing === next.isEditing &&
         prev.isSelected === next.isSelected &&
         prev.onSelect === next.onSelect &&
@@ -473,7 +493,7 @@ export default function ContainerOverlayApp(
     {
         Repository,
         CustomMenu,
-        AppRegistry = []
+        AppRegistry: externalRegistry = []
     }
         :
         {
@@ -481,6 +501,33 @@ export default function ContainerOverlayApp(
             AppRegistry?: AppRegistry[],
             CustomMenu?: React.JSX.Element
         }) {
+
+    // Built-in apps merged with any externally registered apps
+    const AppRegistry: AppRegistry[] = [
+        {
+            name: 'Timer',
+            App: TimerApp,
+            Icon: (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <polyline points="12 6 12 12 16 14" />
+                </svg>
+            ),
+        },
+        {
+            name: 'Stopwatch',
+            App: StopwatchApp,
+            Icon: (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="13" r="8" />
+                    <polyline points="12 9 12 13 14 15" />
+                    <line x1="9" y1="2" x2="15" y2="2" />
+                    <line x1="12" y1="2" x2="12" y2="5" />
+                </svg>
+            ),
+        },
+        ...externalRegistry,
+    ];
 
     const { pyInvoke } = usePython();
     const { settings, updateSetting } = useSettings();
@@ -562,10 +609,16 @@ export default function ContainerOverlayApp(
                                 App: createHtmlSourceApp(item.html)
                             };
                         }
-                        if (item.mdx) {
+                        if (item.box) {
                             return {
                                 ...item,
-                                App: createMdxSourceApp(item.mdx)
+                                App: createBoxApp(item.box.width, item.box.height, item.box.color, item.box.opacity)
+                            };
+                        }
+                        if (item.todo) {
+                            return {
+                                ...item,
+                                App: createTodoListApp(item.todo)
                             };
                         }
                         return null;
@@ -605,11 +658,23 @@ export default function ContainerOverlayApp(
     const [isCreateTask, setIsCreateTask] = useGlobal('overlay-create-task', { initialValue: false });
     const [selectedAppId, setSelectedAppId] = useGlobal('overlay-selected-app-id', { initialValue: '' });
     const [animateExit, setAnimateExit] = useState(true);
+    const [selectedAgent, setSelectedAgent] = useDatabaseImpl<IAgent>("selected-agent", { initialValue: { name: null, id: null } });
+    const [taskInterval, setTaskInterval] = useDatabaseImpl<ScheduleInterval>("taskInterval", { initialValue: 'once' });
 
-    // State for the "Add Source" dialog (HTML / MDX code editor)f
-    const [addSourceType, setAddSourceType] = useState<'html' | 'mdx' | null>(null);
+    // State for the "Add Source" dialog (HTML / MDX / To-Do code editor)
+    const [addSourceType, setAddSourceType] = useState<'html' | 'mdx' | 'todo' | null>(null);
     const [addSourceContent, setAddSourceContent] = useState('');
     const [editingAppId, setEditingAppId] = useState<string | null>(null);
+
+    // State for the "Add Box" dialog
+    const [addBoxOpen, setAddBoxOpen] = useState(false);
+    const [editingBoxId, setEditingBoxId] = useState<string | null>(null);
+    const [boxWidth, setBoxWidth] = useState('200');
+    const [boxHeight, setBoxHeight] = useState('200');
+    const [boxColor, setBoxColor] = useState('#3b82f6');
+    const [boxOpacity, setBoxOpacity] = useState('1');
+
+
 
     // Ref to keep handleMenuAction stable and avoid re-renders
     const appsStateRef = useRef(appsState);
@@ -816,7 +881,7 @@ export default function ContainerOverlayApp(
     }, [isEditing, isCreateTask]);
 
     // Stable callback: update a single app's transform without replacing the whole array reference for siblings
-    const handleAppUpdate = useCallback((id: string, patch: Partial<Pick<OverlayApps, 'pos' | 'rotation' | 'scale'>>) => {
+    const handleAppUpdate = useCallback((id: string, patch: Partial<OverlayApps>) => {
         setAppsState((prev: OverlayApps[]) =>
             prev.map(a => a.id === id ? { ...a, ...patch } : a)
         );
@@ -831,9 +896,18 @@ export default function ContainerOverlayApp(
                     setAddSourceContent(item.html);
                     setAddSourceType('html');
                     setEditingAppId(id);
-                } else if (item.mdx) {
-                    setAddSourceContent(item.mdx);
-                    setAddSourceType('mdx');
+                }
+                if (item.box) {
+                    setBoxWidth(String(item.box.width));
+                    setBoxHeight(String(item.box.height));
+                    setBoxColor(item.box.color);
+                    setBoxOpacity(String(item.box.opacity));
+                    setEditingBoxId(id);
+                    setAddBoxOpen(true);
+                }
+                if (item.todo) {
+                    setAddSourceContent(typeof item.todo === 'string' ? item.todo : '');
+                    setAddSourceType('todo');
                     setEditingAppId(id);
                 }
                 break;
@@ -1216,27 +1290,35 @@ export default function ContainerOverlayApp(
 
                                     </div>
                                     <Composer
-                                        name='task'
+                                        name={'task'}
+                                        tabId={'task'}
+                                        activeId={isCreateTask ? 'task' : 'task-inactive'}
                                         showModelSelection={true}
+                                        showInterval={true}
+                                        showHeader={false}
                                         workspace={'global'}
-                                        model={model}
-                                        setModel={setModel}
+                                        agent={selectedAgent}
+                                        setAgent={setSelectedAgent}
+                                        selectionMode={'agent'}
+                                        interval={taskInterval}
+                                        onIntervalChange={setTaskInterval}
                                         onSubmit={async (value: string) => {
                                             console.log(value);
                                             setAnimateExit(true);
                                             setIsCreateTask(false);
                                             const taskId = uuidv4()
-                                            const db = "global";
+                                            const db = 'global';
                                             const sql = `INSERT OR REPLACE INTO tasks (id, metadata) VALUES (?, ?)`;
                                             await pyInvoke("sqlite", {
                                                 db,
                                                 command: "execute",
                                                 sql: `CREATE TABLE IF NOT EXISTS tasks (
-                                                    id    TEXT PRIMARY KEY,
-                                                    metadata TEXT
-                                                )`,
+                                                                                id    TEXT PRIMARY KEY,
+                                                                                metadata TEXT
+                                                                            )`,
                                                 params: []
                                             });
+
                                             await pyInvoke("sqlite", {
                                                 db,
                                                 command: "execute",
@@ -1244,53 +1326,82 @@ export default function ContainerOverlayApp(
                                                 params: [
                                                     taskId,
                                                     JSON.stringify({
-                                                        id: taskId,
+                                                        icon: 'AlarmClockCheck',
                                                         query: value,
+                                                        interval: taskInterval,
+                                                        agent: selectedAgent?.id,
                                                         timestamp: Date.now(),
                                                     })
                                                 ]
                                             });
+                                            if (taskInterval !== 'disabled' && taskInterval !== 'once') {
+                                                const branch = sha256("0").slice(0, 32);
+                                                const tbRaw = "msg_" + branch + "_0";
+                                                // Note: do NOT pre-hash tbRaw — the backend hashes it as
+                                                // generateIdFromString(tab_id + "/" + tb), matching MessageContainer's useDatabase.
+                                                const branchId = sha256(branch).slice(0, 32);
+                                                const branchIndex = 0;
+                                                const activeId = taskId + "_response_" + branchId + "_0_" + branchIndex;
 
+                                                const initTb = generateIdFromString(taskId + "/" + "message_state");
 
+                                                let initialValue = {
+                                                    title: { _v: taskId },
+                                                    activeId: { _v: activeId },
+                                                    errorMsg: { _v: "" },
+                                                    initialized: { _v: true },
+                                                    isStreaming: { _v: true },
+                                                    context: { _v: "" },
+                                                    dontStop: { _v: true },
+                                                    isRead: { _v: false },
+                                                }
 
-                                            const branch = sha256("0").slice(0, 32);
-                                            const tbRaw = "msg_" + branch + "_0";
-                                            // Note: do NOT pre-hash tbRaw — the backend hashes it as
-                                            // generateIdFromString(tab_id + "/" + tb), matching MessageContainer's useDatabase.
-                                            const branchId = sha256(branch).slice(0, 32);
-                                            const branchIndex = 0;
-                                            const activeId = taskId + "_response_" + branchId + "_0_" + branchIndex;
+                                                await pyInvoke("sqlite", {
+                                                    db, table: initTb, command: 'sync_table', data: initialValue
+                                                });
 
-                                            const initTb = generateIdFromString(taskId + "/" + "message_state");
-                                            const initialValue = {
-                                                title: { _v: value },
-                                                activeId: { _v: activeId },
-                                                errorMsg: { _v: "" },
-                                                initialized: { _v: true },
-                                                isStreaming: { _v: true },
-                                                context: { _v: "" },
-                                            }
-
-                                            await pyInvoke("sqlite", {
-                                                db: 'global', table: initTb, command: 'sync_table', data: initialValue
-                                            });
-
-                                            const streamRes = await pyInvoke("v1/chat/completions", {
-                                                id: activeId,
-                                                query: value,
-                                                stream: true,
-                                                model: model.id,
-                                                tab_id: taskId,
-                                                branch_id: branchId,
-                                                index: branchIndex,
-                                                response_branch: 0,
-                                                tb: tbRaw,
-                                                workspace: "global",
-                                                app_name: "",
-                                                pipeline: settings["Others/app_settings/string.pipeline"]?.value || "openchad/chat"
-                                            });
-                                            if (streamRes && typeof streamRes === 'object' && Symbol.asyncIterator in streamRes) {
-                                                for await (const _ of streamRes as any) { /* consume stream */ }
+                                                let errorlog: string | null = null;
+                                                if (selectedAgent?.id && value.trim().length > 0) {
+                                                    try {
+                                                        const streamRes = await pyInvoke("v1/chat/completions", {
+                                                            id: activeId,
+                                                            query: value,
+                                                            stream: true,
+                                                            agent: selectedAgent?.id,
+                                                            tab_id: taskId,
+                                                            branch_id: branchId,
+                                                            index: branchIndex,
+                                                            response_branch: 0,
+                                                            tb: tbRaw,
+                                                            workspace: db,
+                                                            app_name: "",
+                                                            pipeline: settings["Others/app_settings/string.pipeline"]?.value || "openchad/chat"
+                                                        });
+                                                        if (streamRes && typeof streamRes === 'object' && Symbol.asyncIterator in streamRes) {
+                                                            for await (const _ of streamRes as any) { /* consume stream */ }
+                                                        }
+                                                    } catch (error) {
+                                                        errorlog = JSON.stringify(error);
+                                                    } finally {
+                                                        await pyInvoke("sqlite", {
+                                                            db, table: initTb, command: 'sync_table', data: {
+                                                                ...initialValue,
+                                                                ...(errorlog && { errorMsg: errorlog }),
+                                                                isStreaming: { _v: false },
+                                                                activeId: { _v: "" }
+                                                            }
+                                                        });
+                                                    }
+                                                } else {
+                                                    await pyInvoke("sqlite", {
+                                                        db, table: initTb, command: 'sync_table', data: {
+                                                            ...initialValue,
+                                                            errorMsg: { _v: "No Agent Selected" },
+                                                            isStreaming: { _v: false },
+                                                            activeId: { _v: "" }
+                                                        }
+                                                    });
+                                                }
                                             }
                                         }}
                                         width={1920}
@@ -1352,13 +1463,13 @@ export default function ContainerOverlayApp(
                         <ContextMenuContent className="w-48 bg-zinc-950/95 border border-zinc-800 text-zinc-300 font-sans backdrop-blur-md">
                             {selectedApp ? (
                                 <>
-                                    {(selectedApp.html || selectedApp.mdx) && (
+                                    {(selectedApp.html || selectedApp.box || selectedApp.todo) && (
                                         <>
                                             <ContextMenuItem
                                                 className="cursor-pointer focus:bg-zinc-850 focus:text-white"
                                                 onSelect={() => handleMenuAction(selectedAppId, 'edit')}
                                             >
-                                                Edit Source
+                                                {selectedApp.box ? 'Edit Box' : selectedApp.todo ? 'Edit To-Do List' : 'Edit Source'}
                                             </ContextMenuItem>
                                             <ContextMenuSeparator className="bg-zinc-800" />
                                         </>
@@ -1501,15 +1612,27 @@ export default function ContainerOverlayApp(
                                 }
                             },
                             {
-                                content: <div> Add MDX </div>,
-                                shortcut: <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 15 15" fill="none" style={{
-                                    color: 'currentColor'
-                                }}><path fill-rule="evenodd" clip-rule="evenodd" d="M5.31537 1.83658C4.91591 1.72069 4.6196 1.75177 4.40406 1.86852C4.18851 1.98528 4.00061 2.21648 3.87946 2.61438C3.75743 3.01517 3.71578 3.55024 3.77508 4.1963C3.78469 4.30099 3.79689 4.40794 3.81168 4.51697C4.33487 4.38401 4.89711 4.279 5.48788 4.20569C5.89742 3.63189 6.327 3.11445 6.76281 2.66575C6.74097 2.64805 6.71917 2.63058 6.69739 2.61335C6.18865 2.21073 5.71773 1.95332 5.31537 1.83658ZM7.49994 1.9775C7.43924 1.92661 7.37857 1.87716 7.31796 1.8292C6.746 1.37655 6.16025 1.04047 5.59401 0.876189C5.02487 0.711062 4.44065 0.711415 3.92776 0.989234C3.41488 1.26705 3.09543 1.7562 2.92282 2.32312C2.75109 2.88714 2.71259 3.56136 2.77927 4.28771C2.7949 4.45796 2.81643 4.63245 2.84379 4.81065C2.67409 4.87146 2.51042 4.93563 2.35329 5.00297C1.68286 5.2903 1.10837 5.64527 0.694221 6.06491C0.277951 6.4867 0 7.00057 0 7.58387C0 8.16716 0.27795 8.68103 0.694221 9.10282C1.10837 9.52246 1.68286 9.87743 2.35329 10.1648C2.51042 10.2321 2.67408 10.2963 2.84378 10.3571C2.81642 10.5353 2.79488 10.7098 2.77925 10.8801C2.71257 11.6064 2.75107 12.2806 2.9228 12.8447C3.09541 13.4116 3.41486 13.9007 3.92774 14.1785C4.44063 14.4564 5.02485 14.4567 5.59399 14.2916C6.16023 14.1273 6.74598 13.7912 7.31794 13.3386C7.37856 13.2906 7.43923 13.2412 7.49994 13.1903C7.56065 13.2412 7.62132 13.2906 7.68193 13.3386C8.2539 13.7912 8.83965 14.1273 9.40589 14.2916C9.97503 14.4567 10.5592 14.4564 11.0721 14.1785C11.585 13.9007 11.9045 13.4116 12.0771 12.8447C12.2488 12.2806 12.2873 11.6064 12.2206 10.8801C12.205 10.7098 12.1835 10.5353 12.1561 10.3571C12.3258 10.2963 12.4895 10.2321 12.6467 10.1648C13.3171 9.87743 13.8916 9.52246 14.3058 9.10282C14.722 8.68103 15 8.16716 15 7.58387C15 7.00057 14.722 6.4867 14.3058 6.06491C13.8916 5.64527 13.3171 5.2903 12.6467 5.00297C12.4895 4.93562 12.3258 4.87144 12.1561 4.81061C12.1834 4.63242 12.205 4.45795 12.2206 4.28771C12.2873 3.56136 12.2488 2.88714 12.0771 2.32312C11.9045 1.7562 11.585 1.26705 11.0721 0.989234C10.5592 0.711415 9.97501 0.711062 9.40587 0.876189C8.83963 1.04047 8.25388 1.37655 7.68191 1.8292C7.62131 1.87716 7.56064 1.92661 7.49994 1.9775ZM7.49994 3.34216C7.27514 3.57233 7.05016 3.82461 6.82771 4.09712C7.04936 4.08834 7.27361 4.08387 7.5 4.08387C7.72635 4.08387 7.95056 4.08834 8.17216 4.09712C7.94972 3.82461 7.72474 3.57233 7.49994 3.34216ZM9.51199 4.20567C9.10245 3.63188 8.67287 3.11444 8.23707 2.66575C8.25891 2.64805 8.28071 2.63058 8.30249 2.61335C8.81123 2.21073 9.28215 1.95332 9.68451 1.83658C10.084 1.72069 10.3803 1.75177 10.5958 1.86852C10.8114 1.98528 10.9993 2.21648 11.1204 2.61438C11.2424 3.01517 11.2841 3.55024 11.2248 4.1963C11.2152 4.30098 11.203 4.40792 11.1882 4.51694C10.665 4.38399 10.1028 4.27898 9.51199 4.20567ZM8.94935 5.15034C8.484 5.10693 7.9991 5.08387 7.5 5.08387C7.00085 5.08387 6.51591 5.10693 6.05052 5.15035C5.79069 5.53887 5.53944 5.95428 5.30171 6.39316C5.08522 6.79282 4.89116 7.19123 4.71966 7.58387C4.89117 7.97652 5.08524 8.37494 5.30173 8.77462C5.53945 9.21348 5.7907 9.62888 6.05051 10.0174C6.5159 10.0608 7.00085 10.0839 7.5 10.0839C7.99911 10.0839 8.48401 10.0608 8.94936 10.0174C9.20918 9.62889 9.46042 9.21349 9.69815 8.77462C9.91464 8.37494 10.1087 7.97652 10.2802 7.58387C10.1087 7.19124 9.91465 6.79282 9.69817 6.39316C9.46043 5.95427 9.20918 5.53886 8.94935 5.15034ZM10.7728 6.28838C10.7096 6.16452 10.6445 6.04064 10.5775 5.91687C10.4696 5.71781 10.3589 5.52276 10.2456 5.33206C10.5062 5.38167 10.7573 5.43803 10.9978 5.5005C10.9346 5.75638 10.8596 6.01957 10.7728 6.28838ZM10.7728 8.87936C10.7096 9.00323 10.6445 9.12712 10.5774 9.25091C10.4696 9.44995 10.3589 9.64498 10.2456 9.83568C10.5062 9.78606 10.7573 9.72969 10.9978 9.66722C10.9346 9.41135 10.8596 9.14816 10.7728 8.87936ZM11.9533 9.36619C11.8083 8.7925 11.6114 8.19354 11.3649 7.58386C11.6114 6.97419 11.8083 6.37523 11.9533 5.80154C12.0563 5.84048 12.1561 5.8807 12.2528 5.92212C12.8491 6.17768 13.2997 6.46916 13.594 6.76735C13.8862 7.06339 14 7.33873 14 7.58387C14 7.829 13.8862 8.10434 13.594 8.40038C13.2997 8.69857 12.8491 8.99005 12.2528 9.24561C12.1561 9.28703 12.0563 9.32725 11.9533 9.36619ZM11.1882 10.6508C10.665 10.7837 10.1028 10.8888 9.51201 10.9621C9.10247 11.5359 8.67288 12.0533 8.23707 12.502C8.25891 12.5197 8.28072 12.5372 8.30251 12.5544C8.81125 12.957 9.28217 13.2145 9.68453 13.3312C10.084 13.4471 10.3803 13.416 10.5958 13.2993C10.8114 13.1825 10.9993 12.9513 11.1204 12.5534C11.2425 12.1526 11.2841 11.6175 11.2248 10.9715C11.2152 10.8668 11.203 10.7598 11.1882 10.6508ZM7.49994 11.8256C7.72475 11.5954 7.94973 11.3431 8.17218 11.0706C7.95057 11.0794 7.72635 11.0839 7.5 11.0839C7.27361 11.0839 7.04935 11.0794 6.82769 11.0706C7.05015 11.3431 7.27513 11.5954 7.49994 11.8256ZM4.75426 9.83565C4.64098 9.64497 4.53025 9.44994 4.42244 9.25091C4.35539 9.12712 4.29025 9.00323 4.22704 8.87936C4.14031 9.14815 4.06531 9.41133 4.00208 9.66719C4.24253 9.72967 4.49368 9.78603 4.75426 9.83565ZM3.81167 10.6508C4.33485 10.7837 4.8971 10.8887 5.48786 10.962C5.8974 11.5358 6.327 12.0533 6.76282 12.502C6.74097 12.5197 6.71915 12.5372 6.69737 12.5544C6.18863 12.957 5.71771 13.2145 5.31535 13.3312C4.91589 13.4471 4.61958 13.416 4.40404 13.2993C4.18849 13.1825 4.00059 12.9513 3.87944 12.5534C3.75741 12.1526 3.71576 11.6175 3.77506 10.9715C3.78468 10.8668 3.79688 10.7598 3.81167 10.6508ZM3.04656 9.36615C3.19156 8.79247 3.38844 8.19352 3.63494 7.58387C3.38844 6.97421 3.19157 6.37526 3.04656 5.80158C2.94366 5.84051 2.84383 5.88071 2.74721 5.92212C2.15089 6.17768 1.70026 6.46916 1.40597 6.76735C1.1138 7.06339 1 7.33873 1 7.58387C1 7.829 1.1138 8.10434 1.40597 8.40038C1.70026 8.69857 2.15089 8.99005 2.74721 9.24561C2.84383 9.28702 2.94366 9.32722 3.04656 9.36615ZM4.00208 5.50053C4.06531 5.7564 4.14031 6.01958 4.22704 6.28837C4.29024 6.16452 4.35538 6.04065 4.42242 5.91687C4.53024 5.71782 4.64098 5.52278 4.75427 5.33208C4.49369 5.3817 4.24254 5.43806 4.00208 5.50053ZM6 7.58387C6 6.75544 6.67157 6.08387 7.5 6.08387C8.32843 6.08387 9 6.75544 9 7.58387C9 8.41229 8.32843 9.08387 7.5 9.08387C6.67157 9.08387 6 8.41229 6 7.58387ZM7.5 7.08387C7.22386 7.08387 7 7.30772 7 7.58387C7 7.86001 7.22386 8.08387 7.5 8.08387C7.77614 8.08387 8 7.86001 8 7.58387C8 7.30772 7.77614 7.08387 7.5 7.08387Z" fill="currentColor" /></svg>,
+                                content: <div> Add Box </div>,
+                                shortcut: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><rect x="3" y="3" width="18" height="18" rx="2" /></svg>,
                                 children: null,
                                 separator: false,
                                 trigger: () => {
-                                    setAddSourceContent('');
-                                    setAddSourceType('mdx');
+                                    setBoxWidth('200');
+                                    setBoxHeight('200');
+                                    setBoxColor('#3b82f6');
+                                    setBoxOpacity('1');
+                                    setAddBoxOpen(true);
+                                }
+                            },
+                            {
+                                content: <div> Add ToDo List </div>,
+                                shortcut: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M9 11l3 3L22 4" /><rect x="1" y="4" width="22" height="16" rx="2" /></svg>,
+                                children: null,
+                                separator: false,
+                                trigger: () => {
+                                    setEditingAppId(null);
+                                    setAddSourceContent('# To-Do List\n\n- [ ] Task 1\n- [ ] Task 2\n- [ ] Task 3');
+                                    setAddSourceType('todo');
                                 }
                             },
                         ]}
@@ -1788,7 +1911,9 @@ export default function ContainerOverlayApp(
                 <DialogContent className="max-w-2xl flex flex-col border-accent/20 bg-card p-0 overflow-hidden shadow-2xl">
                     <DialogHeader className="px-6 pt-5 pb-3 border-b border-[hsl(var(--chat-border))]">
                         <DialogTitle className="text-base font-semibold tracking-tight">
-                            {editingAppId ? `Edit ${addSourceType?.toUpperCase()} Source` : `Add ${addSourceType?.toUpperCase()} Source`}
+                            {editingAppId
+                                ? `Edit ${addSourceType === 'todo' ? 'To-Do List' : addSourceType?.toUpperCase() + ' Source'}`
+                                : `Add ${addSourceType === 'todo' ? 'To-Do List' : addSourceType?.toUpperCase() + ' Source'}`}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="flex flex-col gap-4 p-6">
@@ -1799,6 +1924,8 @@ export default function ContainerOverlayApp(
                                 <div className="border border-dashed border-zinc-700 p-2 rounded w-fit h-fit bg-zinc-950/50">
                                     {addSourceType === 'html' ? (
                                         <div className="w-fit h-fit" dangerouslySetInnerHTML={{ __html: addSourceContent }} />
+                                    ) : addSourceType === 'todo' ? (
+                                        (() => { const Preview = createTodoListApp(addSourceContent); return <Preview />; })()
                                     ) : (
                                         <div className="w-fit h-fit prose prose-invert prose-sm max-w-none">
                                             <Markdown rehypePlugins={[rehypeRaw, rehypeStyleToObject]} remarkPlugins={[remarkGfm]}>
@@ -1820,6 +1947,8 @@ export default function ContainerOverlayApp(
                             onChange={(e) => setAddSourceContent(e.target.value)}
                             placeholder={addSourceType === 'html'
                                 ? '<div style="color: white; font-size: 24px;">\n  Hello World\n</div>'
+                                : addSourceType === 'todo'
+                                ? '# My Tasks\n\n- [ ] Task 1\n- [x] Done task\n- [ ] Task 3'
                                 : '# Hello World\n\nThis is **MDX** content with <span style="color:cyan">inline HTML</span>.'}
                             className="w-full relative min-h-[200px] max-h-[400px] resize-y rounded-lg border border-[hsl(var(--chat-border))] bg-background p-4 font-mono text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/50"
                             spellCheck={false}
@@ -1829,6 +1958,8 @@ export default function ContainerOverlayApp(
                             <p className="text-xs text-muted-foreground">
                                 {addSourceType === 'html'
                                     ? 'Paste any valid HTML.'
+                                    : addSourceType === 'todo'
+                                    ? 'Use # Title for heading, - [ ] Task for items, - [x] Task for completed.'
                                     : 'Write React Markdown.'}
                             </p>
                             <div className="flex items-center gap-2">
@@ -1845,17 +1976,21 @@ export default function ContainerOverlayApp(
                                     onClick={() => {
                                         const content = addSourceContent.trim();
                                         if (!content) return;
-                                        const App = addSourceType === 'html'
-                                            ? createHtmlSourceApp(content)
-                                            : createMdxSourceApp(content);
+
+                                        const isTodo = addSourceType === 'todo';
+                                        const finalContent = isTodo ? normalizeTodoListMarkdown(content) : content;
+                                        const App = isTodo
+                                            ? createTodoListApp(finalContent)
+                                            : createHtmlSourceApp(finalContent);
 
                                         if (editingAppId) {
                                             setAppsState((prev: OverlayApps[]) =>
                                                 prev.map(a => a.id === editingAppId ? {
                                                     ...a,
                                                     App,
-                                                    html: addSourceType === 'html' ? content : undefined,
-                                                    mdx: addSourceType === 'mdx' ? content : undefined,
+                                                    html: !isTodo ? finalContent : undefined,
+                                                    todo: isTodo ? finalContent : undefined,
+                                                    data: undefined,
                                                 } : a)
                                             );
                                         } else {
@@ -1865,8 +2000,8 @@ export default function ContainerOverlayApp(
                                                 pos: { x: 0, y: 0 },
                                                 rotation: 0,
                                                 scale: 1,
-                                                html: addSourceType === 'html' ? content : undefined,
-                                                mdx: addSourceType === 'mdx' ? content : undefined,
+                                                html: !isTodo ? finalContent : undefined,
+                                                todo: isTodo ? finalContent : undefined,
                                             };
                                             setAppsState((prev: OverlayApps[]) => [...prev, newApp]);
                                         }
@@ -1880,6 +2015,108 @@ export default function ContainerOverlayApp(
                     </div>
                 </DialogContent>
             </DialogUI>}
+            {isEditing && <DialogUI open={addBoxOpen} onOpenChange={(open) => { if (!open) { setAddBoxOpen(false); setEditingBoxId(null); } }}>
+                <DialogContent className="max-w-sm flex flex-col border-accent/20 bg-card p-0 overflow-hidden shadow-2xl">
+                    <DialogHeader className="px-6 pt-5 pb-3 border-b border-[hsl(var(--chat-border))]">
+                        <DialogTitle className="text-base font-semibold tracking-tight">{editingBoxId ? 'Edit Box' : 'Add Box'}</DialogTitle>
+                    </DialogHeader>
+                    <div className="flex flex-col gap-4 p-6">
+                        {/* Preview */}
+                        <div className="flex items-center justify-center border border-dashed border-zinc-700 rounded-lg bg-zinc-950/50 p-4" style={{ minHeight: 80 }}>
+                            <div style={{
+                                width: Math.min(Math.max(Number(boxWidth) || 200, 20), 260),
+                                height: Math.min(Math.max(Number(boxHeight) || 200, 20), 80),
+                                backgroundColor: boxColor,
+                                opacity: Math.min(Math.max(Number(boxOpacity) || 1, 0), 1),
+                                borderRadius: 4,
+                                transition: 'all 0.15s'
+                            }} />
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="flex flex-col gap-1">
+                                <label className="text-xs text-muted-foreground">Width (px)</label>
+                                <input
+                                    type="number" min={1}
+                                    value={boxWidth}
+                                    onChange={e => setBoxWidth(e.target.value)}
+                                    placeholder="200"
+                                    className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                />
+                            </div>
+                            <div className="flex flex-col gap-1">
+                                <label className="text-xs text-muted-foreground">Height (px)</label>
+                                <input
+                                    type="number" min={1}
+                                    value={boxHeight}
+                                    onChange={e => setBoxHeight(e.target.value)}
+                                    placeholder="200"
+                                    className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                />
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="flex flex-col gap-1">
+                                <label className="text-xs text-muted-foreground">Color</label>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="color"
+                                        value={boxColor}
+                                        onChange={e => setBoxColor(e.target.value)}
+                                        className="w-8 h-8 rounded cursor-pointer border border-[hsl(var(--chat-border))] bg-transparent p-0.5"
+                                    />
+                                    <input
+                                        type="text"
+                                        value={boxColor}
+                                        onChange={e => setBoxColor(e.target.value)}
+                                        className="flex-1 rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                    />
+                                </div>
+                            </div>
+                            <div className="flex flex-col gap-1">
+                                <label className="text-xs text-muted-foreground">Opacity (0–1)</label>
+                                <input
+                                    type="number" min={0} max={1} step={0.05}
+                                    value={boxOpacity}
+                                    onChange={e => setBoxOpacity(e.target.value)}
+                                    placeholder="1"
+                                    className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+                                />
+                            </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                            <Button variant="secondary" className="text-sm" onClick={() => { setAddBoxOpen(false); setEditingBoxId(null); }}>Cancel</Button>
+                            <Button className="text-sm" onClick={() => {
+                                const w = Math.max(Number(boxWidth) || 200, 1);
+                                const h = Math.max(Number(boxHeight) || 200, 1);
+                                const c = boxColor || '#3b82f6';
+                                const o = Math.min(Math.max(Number(boxOpacity) ?? 1, 0), 1);
+                                if (editingBoxId) {
+                                    setAppsState((prev: OverlayApps[]) =>
+                                        prev.map(a => a.id === editingBoxId ? {
+                                            ...a,
+                                            App: createBoxApp(w, h, c, o),
+                                            box: { width: w, height: h, color: c, opacity: o },
+                                        } : a)
+                                    );
+                                    setEditingBoxId(null);
+                                } else {
+                                    const newApp: OverlayApps = {
+                                        id: uuidv4(),
+                                        App: createBoxApp(w, h, c, o),
+                                        pos: { x: 0, y: 0 },
+                                        rotation: 0,
+                                        scale: 1,
+                                        box: { width: w, height: h, color: c, opacity: o },
+                                    };
+                                    setAppsState((prev: OverlayApps[]) => [...prev, newApp]);
+                                }
+                                setAddBoxOpen(false);
+                            }}>{editingBoxId ? 'Save Changes' : 'Add Box'}</Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </DialogUI>}
+
             <TaskBarAgent />
         </div>
     )

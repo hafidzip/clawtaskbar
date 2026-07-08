@@ -14,7 +14,7 @@ title = "Open Browser"
 center = true
 decorations = false
 dragDropEnabled = true
-devtools = false
+devtools = true
 
 # Overlay-specific settings
 resizable = false

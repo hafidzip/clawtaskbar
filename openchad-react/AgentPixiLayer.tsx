@@ -24,6 +24,8 @@ import {
     Text,
     TextStyle,
     Rectangle,
+    Graphics,
+    BlurFilter,
 } from 'pixi.js';
 import {
     world,
@@ -40,8 +42,8 @@ const WALK_FRAMES   = 8;
 const ATTACK_FRAMES = 8;
 const WALK_MS       = 100;
 const ATTACK_MS     = 70;
-const SPRITE_SCALE  = 0.1;  // render at 44 CSS px
-const SPRITE_Y      = 120;    // bottom of sprite within 48px canvas (anchorY=1)
+const SPRITE_SCALE  = 0.4;  // render at 44 CSS px
+const SPRITE_Y      = 160;    // bottom of sprite within 48px canvas (anchorY=1)
 
 const SLIME_SIZE    = 16;
 const SLIME_HP      = 3;
@@ -54,7 +56,9 @@ export interface AgentRecord {
     name?:  string | null;
     agent?: string;
     query?: string;
+    rawQuery?: string;
 }
+
 
 export interface AgentLayerHandle {
     /** x position per agent, written every tick — read by HTML overlay via rAF */
@@ -93,55 +97,64 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     });
 }
 
+/** Fit w×h inside maxDim, preserving aspect ratio. Never upscales. */
+function fitDims(w: number, h: number, maxDim: number): { w: number; h: number } {
+    const longest = Math.max(w, h);
+    if (longest <= maxDim) return { w, h };
+    const scale = maxDim / longest;
+    return { w: Math.round(w * scale), h: Math.round(h * scale) };
+}
+
 async function buildTextureAtlas(): Promise<Textures> {
     const walkUrls   = Array.from({ length: WALK_FRAMES },   (_, i) => `/villager/walk/${i + 1}.png`);
     const attackUrls = Array.from({ length: ATTACK_FRAMES }, (_, i) => `/villager/attack/${i + 1}.png`);
-    
+
     const [walkImgs, attackImgs, slimeImg] = await Promise.all([
         Promise.all(walkUrls.map(loadImage)),
         Promise.all(attackUrls.map(loadImage)),
         loadImage('/enemies/slime.png'),
     ]);
 
+    const walkDims   = walkImgs.map(img => ({ w: Math.round(img.width * 0.25), h: Math.round(img.height * 0.25) }));
+    const attackDims = attackImgs.map(img => ({ w: Math.round(img.width * 0.25), h: Math.round(img.height * 0.25) }));
+    const slimeDims  = fitDims(slimeImg.width, slimeImg.height, 16);
+
     let totalWidth = 0;
     let maxHeight = 0;
-
-    for (const img of walkImgs) {
-        totalWidth += img.width;
-        maxHeight = Math.max(maxHeight, img.height);
-    }
-    for (const img of attackImgs) {
-        totalWidth += img.width;
-        maxHeight = Math.max(maxHeight, img.height);
-    }
-    totalWidth += slimeImg.width;
-    maxHeight = Math.max(maxHeight, slimeImg.height);
+    for (const d of walkDims)   { totalWidth += d.w; maxHeight = Math.max(maxHeight, d.h); }
+    for (const d of attackDims) { totalWidth += d.w; maxHeight = Math.max(maxHeight, d.h); }
+    totalWidth += slimeDims.w;
+    maxHeight = Math.max(maxHeight, slimeDims.h);
 
     const canvas = document.createElement('canvas');
     canvas.width = totalWidth;
     canvas.height = maxHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Failed to get 2D canvas context for atlas baking');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high'; // we're actually downsampling now, not doing a 1:1 copy
 
     const rects: { x: number; y: number; w: number; h: number }[] = [];
     let currentX = 0;
 
-    for (const img of walkImgs) {
-        ctx.drawImage(img, currentX, 0);
-        rects.push({ x: currentX, y: 0, w: img.width, h: img.height });
-        currentX += img.width;
+    for (let i = 0; i < walkImgs.length; i++) {
+        const { w, h } = walkDims[i];
+        ctx.drawImage(walkImgs[i], currentX, 0, w, h);
+        rects.push({ x: currentX, y: 0, w, h });
+        currentX += w;
     }
     const walkOffsetCount = walkImgs.length;
 
-    for (const img of attackImgs) {
-        ctx.drawImage(img, currentX, 0);
-        rects.push({ x: currentX, y: 0, w: img.width, h: img.height });
-        currentX += img.width;
+    for (let i = 0; i < attackImgs.length; i++) {
+        const { w, h } = attackDims[i];
+        ctx.drawImage(attackImgs[i], currentX, 0, w, h);
+        rects.push({ x: currentX, y: 0, w, h });
+        currentX += w;
     }
     const attackOffsetCount = walkOffsetCount + attackImgs.length;
 
-    ctx.drawImage(slimeImg, currentX, 0);
-    rects.push({ x: currentX, y: 0, w: slimeImg.width, h: slimeImg.height });
+    ctx.drawImage(slimeImg, currentX, 0, slimeDims.w, slimeDims.h);
+    rects.push({ x: currentX, y: 0, w: slimeDims.w, h: slimeDims.h });
 
     const atlasTex = Texture.from(canvas);
 
@@ -198,8 +211,23 @@ export function AgentPixiLayer({
     const enemyStatesRef  = useRef<Record<number, EnemyState | null>>({});
     // Per-entity active slime respawn timeouts
     const activeTimeoutsRef = useRef<Record<number, ReturnType<typeof setTimeout> | null>>({});
+    // Active done celebration particles
+    const doneParticlesRef = useRef<Array<{
+        graphics: Graphics;
+        vx: number;
+        vy: number;
+        alpha: number;
+        life: number;
+        maxLife: number;
+    }>>([]);
+    // Timeouts for returning from done state back to walk state
+    const doneStateTimeoutsRef = useRef<Record<number, ReturnType<typeof setTimeout> | null>>({});
     // Damage number text pool
     const dmgPoolRef      = useRef<Text[]>([]);
+    // Background layer container for glows (rendered behind pc)
+    const bgcRef          = useRef<PixiContainer | null>(null);
+    // Active done glows indexed by entity ID
+    const doneGlowsRef    = useRef<Record<number, PixiContainer | null>>({});
 
     // Pixi scene refs
     const pcRef = useRef<ParticleContainer | null>(null);  // agent sprites
@@ -208,6 +236,11 @@ export function AgentPixiLayer({
     // ── Setup: containers + asset loading ────────────────────────────────────
     useEffect(() => {
         if (!app) return;
+
+        const bgc = new PixiContainer();
+        app.stage.addChild(bgc);
+        bgcRef.current = bgc;
+
         const pc = new ParticleContainer({
             // `vertex` covers scaleX/scaleY/anchor (needed for the facing flip)
             // `uvs` covers the texture/frame rect (needed for walk/attack frame animation)
@@ -253,6 +286,11 @@ export function AgentPixiLayer({
             app.stage.off('pointerdown', onPointerDown);
             app.stage.removeChild(pc);
             app.stage.removeChild(oc);
+            if (bgcRef.current) {
+                app.stage.removeChild(bgcRef.current);
+                bgcRef.current.destroy({ children: true });
+                bgcRef.current = null;
+            }
             pc.destroy({ children: true });
             oc.destroy({ children: true });
 
@@ -262,6 +300,28 @@ export function AgentPixiLayer({
                 if (timeout) clearTimeout(timeout);
             });
             activeTimeoutsRef.current = {};
+
+            // Clear all done transition timeouts
+            Object.values(doneStateTimeoutsRef.current).forEach(timeout => {
+                if (timeout) clearTimeout(timeout);
+            });
+            doneStateTimeoutsRef.current = {};
+
+            // Clear all done particle graphics
+            doneParticlesRef.current.forEach(p => {
+                if (!p.graphics.destroyed) {
+                    p.graphics.destroy();
+                }
+            });
+            doneParticlesRef.current = [];
+
+            // Clear all done glows
+            Object.values(doneGlowsRef.current).forEach(glow => {
+                if (glow && !glow.destroyed) {
+                    glow.destroy({ children: true });
+                }
+            });
+            doneGlowsRef.current = {};
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [app]);
@@ -286,9 +346,27 @@ export function AgentPixiLayer({
             if (shouldStream && !isStream) {
                 addComponent(world, eid, IsStreaming);
                 AgentAnim.state[eid] = 1;
+
+                // Clear any pending done timeouts
+                const doneTimeout = doneStateTimeoutsRef.current[eid];
+                if (doneTimeout) {
+                    clearTimeout(doneTimeout);
+                    doneStateTimeoutsRef.current[eid] = null;
+                }
             } else if (!shouldStream && isStream) {
                 removeComponent(world, eid, IsStreaming);
-                AgentAnim.state[eid] = 0;
+                AgentAnim.state[eid] = 2; // Transition to done state
+                triggerDoneEffect(eid);
+
+                const doneTimeout = doneStateTimeoutsRef.current[eid];
+                if (doneTimeout) clearTimeout(doneTimeout);
+
+                doneStateTimeoutsRef.current[eid] = setTimeout(() => {
+                    doneStateTimeoutsRef.current[eid] = null;
+                    if (AgentAnim.state[eid] === 2) {
+                        AgentAnim.state[eid] = 0; // Return to walk
+                    }
+                }, 4000);
             }
         }
     }, [streamingSet, agents]);
@@ -313,6 +391,11 @@ export function AgentPixiLayer({
                 clearTimeout(timeout);
                 activeTimeoutsRef.current[eid] = null;
             }
+            const doneTimeout = doneStateTimeoutsRef.current[eid];
+            if (doneTimeout) {
+                clearTimeout(doneTimeout);
+                doneStateTimeoutsRef.current[eid] = null;
+            }
 
             // Remove particle (swap-remove from ParticleContainer)
             const p = particlesRef.current[eid];
@@ -332,6 +415,15 @@ export function AgentPixiLayer({
                 oc.removeChild(es.container);
                 es.container.destroy({ children: true });
                 enemyStatesRef.current[eid] = null;
+            }
+
+            // Remove done glow
+            const glow = doneGlowsRef.current[eid];
+            if (glow) {
+                const bgc = bgcRef.current;
+                if (bgc) bgc.removeChild(glow);
+                glow.destroy({ children: true });
+                doneGlowsRef.current[eid] = null;
             }
 
             removeEntity(world, eid);
@@ -372,6 +464,67 @@ export function AgentPixiLayer({
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [agents, containerWidth, textures]);
+
+    // ── Done state helpers ────────────────────────────────────────────────────
+
+
+
+    const triggerDoneEffect = (eid: number) => {
+        const oc = ocRef.current;
+        if (!oc) return;
+
+        const agentX = Position.x[eid];
+
+        // 2. Spawn colorful celebration sparkles
+        const colors = [
+            0x10b981, // Emerald Green
+            0x3b82f6, // Sky Blue
+            0xfacc15, // Amber Yellow
+            0xec4899, // Pink Rose
+            0xa855f7  // Purple Violet
+        ];
+
+        const doneParticles = doneParticlesRef.current;
+        const count = 12 + Math.floor(Math.random() * 6); // 12-17 particles
+
+        for (let i = 0; i < count; i++) {
+            const g = new Graphics();
+            const color = colors[Math.floor(Math.random() * colors.length)];
+            
+            const size = 3 + Math.random() * 4; // size 3 to 7
+            if (Math.random() > 0.5) {
+                // Diamond shape
+                g.poly([0, -size, size, 0, 0, size, -size, 0], true).fill(color);
+            } else {
+                // Circle
+                g.circle(0, 0, size / 2).fill(color);
+            }
+
+            // Initial position around agent's head
+            g.x = agentX + (Math.random() * 16 - 8);
+            g.y = SPRITE_Y - 30 - (Math.random() * 10);
+            g.alpha = 0.9;
+            
+            oc.addChild(g);
+
+            // Velocity vectors: vertical burst (-4 to -7), horizontal spread (-2.5 to 2.5)
+            const angle = -Math.PI / 2 + (Math.random() * 1.2 - 0.6); // semi-upward cone
+            const speed = 3 + Math.random() * 2;
+            const vx = Math.cos(angle) * speed;
+            const vy = Math.sin(angle) * speed;
+
+            const life = 1.0 + Math.random() * 0.6; // 1 to 1.6 seconds
+
+            doneParticles.push({
+                graphics: g,
+                vx,
+                vy,
+                alpha: 0.9,
+                life,
+                maxLife: life
+            });
+        }
+    };
 
     // ── Enemy helpers ─────────────────────────────────────────────────────────
 
@@ -469,7 +622,7 @@ export function AgentPixiLayer({
         }
         txt.text  = isCrit ? `${value} CRIT!` : String(value);
         txt.x     = worldX + (Math.random() * 10 - 5);
-        txt.y     = 100;
+        txt.y     = 150;
         txt.alpha = 1;
         oc.addChild(txt);
 
@@ -495,7 +648,7 @@ export function AgentPixiLayer({
             killSlime(eid);
         } else {
             shakeSlime(eid);
-            const dmgX = Position.x[eid] + (es.direction === 1 ? 38 : -14);
+            const dmgX = Position.x[eid] + (es.direction === 1 ? 16 : -16);
             spawnDmgNumber(dmgX, isCrit);
         }
     };
@@ -555,6 +708,25 @@ export function AgentPixiLayer({
         const facOut = layerHandle.facingRef.current;
         const oc     = ocRef.current;
 
+        // Update celebration particles
+        const doneParticles = doneParticlesRef.current;
+        if (oc) {
+            for (let i = doneParticles.length - 1; i >= 0; i--) {
+                const p = doneParticles[i];
+                p.graphics.x += p.vx * (dt / 16.666);
+                p.graphics.y += p.vy * (dt / 16.666);
+                p.vy += 0.15 * (dt / 16.666); // gravity
+                p.graphics.alpha = p.alpha * (p.life / p.maxLife);
+                p.graphics.scale.set(p.life / p.maxLife);
+                p.life -= dt / 1000;
+                if (p.life <= 0) {
+                    oc.removeChild(p.graphics);
+                    p.graphics.destroy();
+                    doneParticles.splice(i, 1);
+                }
+            }
+        }
+
         for (let i = 0; i < eids.length; i++) {
             const eid = eids[i];
             const p   = particlesRef.current[eid];
@@ -562,6 +734,14 @@ export function AgentPixiLayer({
 
             const state  = AgentAnim.state[eid];
             const facing = AgentAnim.facing[eid];
+
+            // ── Done state bounce effect ──────────────────────────────────────
+            if (state === 2) {
+                const bounceTime = now * 0.015;
+                p.y = SPRITE_Y - Math.abs(Math.sin(bounceTime) * 1);
+            } else {
+                p.y = SPRITE_Y;
+            }
 
             // ── 1. Walk movement ──────────────────────────────────────────────
             if (state === 0) {
@@ -643,6 +823,51 @@ export function AgentPixiLayer({
             if (es?.container) {
                 es.container.x = Position.x[eid] + (es.direction === 1 ? 16 : -16);
                 es.container.y = SPRITE_Y - 2;
+            }
+
+            // ── 7.5 Done state glow ──────────────────────────────────────────
+            const bgc = bgcRef.current;
+            if (state === 2 && bgc) {
+                let glow = doneGlowsRef.current[eid];
+                if (!glow) {
+                    glow = new PixiContainer();
+                    
+                    // Feet glow graphics
+                    const feetGlow = new Graphics();
+                    feetGlow.ellipse(0, 0, 22, 6)
+                        .fill({ color: 0x10b981, alpha: 0.15 });
+                    feetGlow.ellipse(0, 0, 14, 4)
+                        .fill({ color: 0x34d399, alpha: 0.4 });
+                    glow.addChild(feetGlow);
+                    
+                    // Outline silhouette sprite
+                    const outline = new Sprite(frm);
+                    outline.anchor.set(0.5, 1.0);
+                    outline.tint = 0x34d399;
+                    outline.filters = [new BlurFilter({ strength: 2, quality: 3 })];
+                    glow.addChild(outline);
+                    
+                    bgc.addChild(glow);
+                    doneGlowsRef.current[eid] = glow;
+                }
+                
+                glow.x = p.x;
+                glow.y = p.y;
+                
+                const outlineSprite = glow.children[1] as Sprite;
+                if (outlineSprite) {
+                    if (outlineSprite.texture !== frm) outlineSprite.texture = frm;
+                    outlineSprite.scale.x = (p.scaleX > 0 ? 1.25 : -1.25) * SPRITE_SCALE;
+                    outlineSprite.scale.y = 1.25 * SPRITE_SCALE;
+                }
+                glow.alpha = 0.5 + 0.35 * Math.sin(now * 0.015);
+            } else {
+                const glow = doneGlowsRef.current[eid];
+                if (glow) {
+                    if (bgc) bgc.removeChild(glow);
+                    glow.destroy({ children: true });
+                    doneGlowsRef.current[eid] = null;
+                }
             }
 
             // ── 8. Export positions for HTML overlay ──────────────────────────

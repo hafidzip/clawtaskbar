@@ -9,13 +9,20 @@
  *     tick via rAF — no React state for positions = no per-frame re-renders.
  *   • React state is only triggered by semantic changes: streaming status,
  *     agent list changes, hover, bubble open/close.
+ *
+ * Bubble visibility cap:
+ *   • At most MAX_VISIBLE_BUBBLES (10) speech bubbles may be rendered at once.
+ *   • A FIFO queue (bubbleQueueRef) in the root component tracks which agent
+ *     indices currently "hold" a slot. When a new bubble wants to show and the
+ *     queue is already full, the oldest holder is evicted directly via its own
+ *     setState (registered in bubbleSettersRef) — no re-render of other agents.
  */
 
 import {
     useState, useEffect, useRef, useMemo, useCallback, memo
 } from 'react';
 import type { RefObject } from 'react';
-import { X } from 'lucide-react';
+import { X, File as FileIcon, FileText, FileCode, Video, Volume2, GripVertical } from 'lucide-react';
 import { Application, extend } from '@pixi/react';
 import { Container, Graphics, Sprite } from 'pixi.js';
 import {
@@ -27,12 +34,16 @@ import {
     type IAgent,
 } from './index';
 import { useDatabaseImpl } from './components/useDatabase';
-import { plainToBlocks } from './components/composer';
+import { plainToBlocks, type ContentBlock } from './components/composer';
 import clsx from 'clsx';
 import { AgentPixiLayer } from './AgentPixiLayer';
 import type { AgentRecord, AgentLayerHandle } from './AgentPixiLayer';
 
 extend({ Container, Graphics, Sprite });
+
+// ─── Bubble visibility cap ─────────────────────────────────────────────────────
+
+const MAX_VISIBLE_BUBBLES = 10;
 
 // ─── Character registry (kept for name resolution) ────────────────────────────
 
@@ -75,102 +86,303 @@ const StreamingWatcher = memo(function StreamingWatcher({
     return null;
 });
 
+const CODE_EXTS = new Set(['js', 'jsx', 'ts', 'tsx', 'py', 'java', 'c', 'cpp', 'h', 'css', 'html', 'json', 'xml', 'yaml', 'yml', 'go', 'rs', 'php', 'rb']);
+const DOC_EXTS = new Set(['pdf', 'csv', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx']);
+const VIDEO_EXTS = new Set(['mp4', 'mkv', 'avi', 'mov', 'webm']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac']);
+
+function QueryContent({ query, collapsed = false }: { query: string; collapsed?: boolean }) {
+    const blocks = useMemo<ContentBlock[]>(() => {
+        try {
+            return plainToBlocks(query);
+        } catch {
+            return [{ type: 'text', value: query }];
+        }
+    }, [query]);
+
+    const renderedBlocks = useMemo(() => {
+        if (!collapsed) return blocks;
+
+        let totalTextLen = 0;
+        const result: ContentBlock[] = [];
+        let truncated = false;
+
+        for (const block of blocks) {
+            if (block.type === 'text') {
+                if (truncated) continue;
+                const val = block.value ?? '';
+                if (totalTextLen + val.length > 25) {
+                    result.push({
+                        type: 'text',
+                        value: val.slice(0, 25 - totalTextLen) + '...'
+                    });
+                    truncated = true;
+                } else {
+                    result.push(block);
+                    totalTextLen += val.length;
+                }
+            } else {
+                result.push(block);
+            }
+        }
+        return result;
+    }, [blocks, collapsed]);
+
+    return (
+        <span className={collapsed ? "inline-flex items-center gap-1 whitespace-nowrap overflow-hidden min-w-0" : "flex flex-wrap gap-1 items-center"}>
+            {renderedBlocks.map((block, i) => {
+                if (block.type === 'text') {
+                    return <span key={i} className={collapsed ? "truncate min-w-0" : "whitespace-pre-wrap"}>{block.value}</span>;
+                }
+                const name = block.name ?? '';
+                const url = block.url ?? '';
+                const fileType = block.fileType ?? '';
+                const isImage = !fileType || fileType.startsWith('image/');
+                let preview: React.ReactNode;
+                if (isImage) {
+                    preview = (
+                        <img
+                            src={url}
+                            alt={name}
+                            draggable={false}
+                            className={collapsed ? "h-3.5 w-3.5 object-cover rounded-sm border border-white/10 block shrink-0" : "h-4 w-4 object-cover rounded-sm border border-white/10 block shrink-0"}
+                        />
+                    );
+                } else {
+                    const ext = name.split('.').pop()?.toLowerCase() ?? '';
+                    let IconComp: React.ElementType = FileIcon;
+                    let strokeColor = '#9ca3af'; // zinc-400
+                    if (fileType.startsWith('video/') || VIDEO_EXTS.has(ext)) {
+                        IconComp = Video;
+                        strokeColor = '#c084fc'; // purple-400
+                    } else if (fileType.startsWith('audio/') || AUDIO_EXTS.has(ext)) {
+                        IconComp = Volume2;
+                        strokeColor = '#4ade80'; // green-400
+                    } else if (DOC_EXTS.has(ext) || fileType === 'application/pdf' || fileType.includes('csv')) {
+                        IconComp = FileText;
+                        strokeColor = '#fb923c'; // orange-400
+                    } else if (CODE_EXTS.has(ext)) {
+                        IconComp = FileCode;
+                        strokeColor = '#60a5fa'; // blue-400
+                    }
+                    preview = <IconComp color={strokeColor} width={collapsed ? 12 : 14} height={collapsed ? 12 : 14} className="shrink-0" />;
+                }
+
+                if (collapsed) {
+                    return (
+                        <span
+                            key={i}
+                            className="inline-flex items-center justify-center bg-white/5 border border-white/10 rounded-[4px] p-[2px] shrink-0"
+                            title={name}
+                        >
+                            {preview}
+                        </span>
+                    );
+                }
+
+                return (
+                    <span
+                        key={i}
+                        data-img="true"
+                        data-url={url}
+                        data-name={name}
+                        data-source="taskbar-agent"
+                        className="inline-flex align-baseline relative top-0.5 mx-[2px] items-center gap-1 bg-white/5 border border-white/10 rounded-[5px] p-[2px] pr-1.5 cursor-pointer text-zinc-300 hover:bg-white/10 transition-colors"
+                        title={name}
+                        onClick={e => {
+                            e.stopPropagation();
+                        }}
+                    >
+                        {preview}
+                        <span className="text-[10px] font-medium truncate select-none max-w-[120px] text-zinc-200">
+                            {name}
+                        </span>
+                    </span>
+                );
+            })}
+        </span>
+    );
+}
+
 // ─── Speech bubble + name tag overlay for one agent ──────────────────────────
 
 const ATTACK_PREFIXES = ['Working on', 'Processing', 'Executing', 'Handling', 'Running'];
 
 interface AgentBubbleProps {
-    agentIdx:    number;
-    agent:       AgentRecord;
+    agentIdx: number;
+    agent: AgentRecord;
     isStreaming: boolean;
-    posRef:      RefObject<Float32Array>;
-    onNavigate:  () => void;
+    isEditing: boolean;
+    posRef: RefObject<Float32Array>;
+    attackStateRef: RefObject<Uint8Array>;
+    onNavigate: () => void;
+    /** Bubble slot queue — see MAX_VISIBLE_BUBBLES cap at top of file. */
+    requestBubbleSlot: (agentIdx: number) => void;
+    releaseBubbleSlot: (agentIdx: number) => void;
+    registerBubbleSetter: (agentIdx: number, setter: ((v: boolean) => void) | null) => void;
+    /** Marks this agent as hovered/unhovered so the queue never evicts it mid-hover. */
+    setBubbleHovered: (agentIdx: number, hovered: boolean) => void;
 }
 
 const AgentBubble = memo(function AgentBubble({
-    agentIdx, agent, isStreaming, posRef, onNavigate,
+    agentIdx, agent, isStreaming, isEditing, posRef, attackStateRef, onNavigate,
+    requestBubbleSlot, releaseBubbleSlot, registerBubbleSetter, setBubbleHovered,
 }: AgentBubbleProps) {
-    const [isHovered,     setIsHovered]     = useState(false);
-    const [showBubble,    setShowBubble]    = useState(false);
+    const [isHovered, setIsHovered] = useState(false);
+    const [showBubble, setShowBubble] = useState(false);
     const [userDismissed, setUserDismissed] = useState(false);
-    const [isExpanded,    setIsExpanded]    = useState(false);
-    const [prefixIndex,   setPrefixIndex]   = useState(0);
+    const [isExpanded, setIsExpanded] = useState(false);
+    const [prefixIndex, setPrefixIndex] = useState(0);
+    const [currentState, setCurrentState] = useState<number>(0);
+    // Gated by the parent's MAX_VISIBLE_BUBBLES queue. Starts true (no slot
+    // held yet, so nothing to evict); flipped false only when the parent
+    // evicts this agent's slot to make room for a newer bubble.
+    const [hasSlot, setHasSlot] = useState(true);
 
     // Positioned via rAF — not React state
     const divRef = useRef<HTMLDivElement>(null);
 
+    // Register this bubble's slot setter with the parent so it can be evicted
+    // directly (no re-render of other agents), and release on unmount.
+    useEffect(() => {
+        registerBubbleSetter(agentIdx, setHasSlot);
+        return () => {
+            registerBubbleSetter(agentIdx, null);
+            releaseBubbleSlot(agentIdx);
+            setBubbleHovered(agentIdx, false);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [agentIdx, registerBubbleSetter, releaseBubbleSlot, setBubbleHovered]);
+
     useEffect(() => {
         let rafId: number;
+        let lastState = 0;
         const sync = () => {
             const x = posRef.current[agentIdx] ?? 0;
             if (divRef.current) {
                 divRef.current.style.transform = `translateX(${x - 22}px)`;
             }
+
+            const state = attackStateRef.current[agentIdx] ?? 0;
+            if (state !== lastState) {
+                lastState = state;
+                setCurrentState(state);
+            }
+
             rafId = requestAnimationFrame(sync);
         };
         rafId = requestAnimationFrame(sync);
         return () => cancelAnimationFrame(rafId);
-    }, [agentIdx, posRef]);
+    }, [agentIdx, posRef, attackStateRef]);
 
-    // Bubble lifecycle driven by isStreaming
-    const prefixTimer = useRef<ReturnType<typeof setInterval>  | null>(null);
-    const autoClose   = useRef<ReturnType<typeof setTimeout>   | null>(null);
+    // Bubble lifecycle driven by currentState
+    const prefixTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+    const autoClose = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
-        if (isStreaming) {
+        if (currentState === 1) {
             setPrefixIndex(0);
             setShowBubble(true);
+            setUserDismissed(false);
+            setHasSlot(true);
+            requestBubbleSlot(agentIdx);
             prefixTimer.current = setInterval(
                 () => setPrefixIndex(p => (p + 1) % ATTACK_PREFIXES.length),
                 2200,
             );
+        } else if (currentState === 2) {
+            if (prefixTimer.current) { clearInterval(prefixTimer.current); prefixTimer.current = null; }
+            setShowBubble(true);
+            setUserDismissed(false);
+            setHasSlot(true);
+            requestBubbleSlot(agentIdx);
         } else {
             setShowBubble(false);
+            releaseBubbleSlot(agentIdx);
             if (prefixTimer.current) { clearInterval(prefixTimer.current); prefixTimer.current = null; }
         }
         return () => { if (prefixTimer.current) clearInterval(prefixTimer.current); };
-    }, [isStreaming]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentState, agentIdx, requestBubbleSlot, releaseBubbleSlot]);
 
     // Auto-close after 6 s when not hovered
     useEffect(() => {
         if (autoClose.current) { clearTimeout(autoClose.current); autoClose.current = null; }
         if (showBubble && !isHovered) {
-            autoClose.current = setTimeout(() => setShowBubble(false), 6000);
+            autoClose.current = setTimeout(() => {
+                setShowBubble(false);
+                releaseBubbleSlot(agentIdx);
+            }, 6000);
         }
         return () => { if (autoClose.current) clearTimeout(autoClose.current); };
-    }, [showBubble, isHovered]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showBubble, isHovered, agentIdx, releaseBubbleSlot]);
 
     // Re-show on hover
     useEffect(() => {
-        if (isHovered && !userDismissed && isStreaming) setShowBubble(true);
-        else if (!isStreaming) setShowBubble(false);
-    }, [isHovered, isStreaming, userDismissed]);
+        const active = currentState === 1 || currentState === 2;
+        if (isHovered && !userDismissed && active) {
+            setShowBubble(true);
+            setHasSlot(true);
+            requestBubbleSlot(agentIdx);
+        } else if (!active) {
+            setShowBubble(false);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isHovered, currentState, userDismissed, agentIdx, requestBubbleSlot]);
 
-    const truncatedQuery = useMemo(() => {
-        const q = (agent as any).query || 'task';
-        return q.length > 32 ? q.slice(0, 32) + '...' : q;
-    }, [(agent as any).query]);
+
 
     const isDummy = agent.id?.startsWith('dummy-') ?? false;
-    const zIndex  = isExpanded ? 200 : isHovered ? 100 : 10;
+    const zIndex = isExpanded ? 200 : isHovered ? 100 : 10;
+    // Final gate: even if lifecycle state says "should show", the queue may
+    // have evicted this bubble's slot to make room for a newer one.
+    const canRenderBubble = showBubble && hasSlot;
 
     return (
         <div
             ref={divRef}
-            className="absolute bottom-9 pointer-events-auto"
+            className={clsx('absolute bottom-9', isEditing ? 'pointer-events-none' : 'pointer-events-auto')}
             style={{
                 width: 44,
                 height: 44,
                 left: 0,
                 willChange: 'transform',
                 zIndex,
-                cursor: isDummy ? 'default' : 'pointer',
+                cursor: isEditing ? 'default' : 'pointer',
             }}
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => { setIsHovered(false); setUserDismissed(false); setIsExpanded(false); }}
-            onClick={() => { if (!isDummy) onNavigate(); }}
+            onMouseEnter={() => { if (!isEditing) { setIsHovered(true); setBubbleHovered(agentIdx, true); } }}
+            onMouseLeave={() => {
+                if (!isEditing) {
+                    setIsHovered(false);
+                    setUserDismissed(false);
+                    setIsExpanded(false);
+                    setBubbleHovered(agentIdx, false);
+                }
+            }}
+            onPointerDown={e => { if (!isEditing) e.stopPropagation(); }}
+            onClick={() => { if (!isDummy && !isEditing) onNavigate(); }}
             data-tauri-cursor-region="true"
         >
+            <style>{`
+                @keyframes drawCheck {
+                    to { stroke-dashoffset: 0; }
+                }
+                @keyframes scaleIn {
+                    from { transform: translateX(-50%) scale(0.8); opacity: 0; }
+                    to { transform: translateX(-50%) scale(1); opacity: 1; }
+                }
+                .animate-scale-in {
+                    transform-origin: bottom center;
+                    animation: scaleIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+                }
+                .check-path-animated {
+                    stroke-dasharray: 20;
+                    stroke-dashoffset: 20;
+                    animation: drawCheck 0.45s cubic-bezier(0.4, 0, 0.2, 1) 0.15s forwards;
+                }
+            `}</style>
+
             {/* Name tag */}
             {isHovered && (
                 <div
@@ -182,30 +394,41 @@ const AgentBubble = memo(function AgentBubble({
                 </div>
             )}
 
-            {/* Speech bubble */}
-            {showBubble && (
-                isExpanded ? (
+            {/* Speech bubble — gated by both lifecycle state AND slot availability */}
+            {canRenderBubble && (
+                currentState === 2 ? (
                     <div
-                        className="z-50 min-w-[220px] max-w-[320px] rounded-2xl p-3 border-amber-500/30 bg-gradient-to-br from-zinc-900/98 to-black/98 shadow-[0_10px_30px_rgba(0,0,0,0.6),0_0_20px_rgba(245,158,11,0.08)] absolute left-5 bottom-[50px] text-zinc-100 border backdrop-blur-md flex items-start gap-2 whitespace-normal transition-all duration-300 ease-out"
+                        className="z-40 absolute left-5 bottom-[50px] bg-zinc-950/95 dark:bg-black/95 text-zinc-100 border border-zinc-800/80 px-3 py-1.5 rounded-xl shadow-2xl text-[10px] font-medium backdrop-blur-md flex items-center gap-1.5 whitespace-nowrap animate-scale-in"
                         style={{ transform: 'translateX(-50%)', cursor: 'pointer' }}
-                        onClick={e => { e.stopPropagation(); setIsExpanded(false); }}
                         data-tauri-cursor-region="true"
                     >
-                        <div className="flex flex-col gap-1 w-full text-left">
-                            <div className="flex items-center justify-between border-b border-zinc-800/60 pb-1 mb-1.5">
-                                <span className="text-[10px] font-bold text-zinc-300 tracking-wide">
-                                    {agent.name || 'Agent'}
-                                </span>
-                                {isStreaming && (
-                                    <span className="flex h-1.5 w-1.5 relative">
-                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
-                                    </span>
-                                )}
-                            </div>
-                            <span className="text-zinc-200 leading-relaxed font-medium text-[11px] break-words">
-                                {(agent as any).query || 'task'}
-                            </span>
+                        {/* Animated Check icon */}
+                        <div className="flex items-center justify-center bg-emerald-500/10 border border-emerald-500/20 rounded-full p-0.5 shrink-0">
+                            <svg className="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={4}>
+                                <path className="check-path-animated" strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                            </svg>
+                        </div>
+
+                        <span className="text-emerald-400 font-semibold">
+                            Task Completed
+                        </span>
+
+                        <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-zinc-950 dark:bg-black border-r border-b border-zinc-800 rotate-45" />
+                    </div>
+                ) : isExpanded ? (
+                    <div
+                        className="z-50 min-w-[200px] max-w-[280px] rounded-2xl p-3 border-amber-500/30 bg-gradient-to-br from-zinc-900/98 to-black/98 shadow-[0_10px_30px_rgba(0,0,0,0.6),0_0_20px_rgba(245,158,11,0.08)] absolute left-5 bottom-[50px] text-zinc-100 border backdrop-blur-md flex items-start gap-1.5 whitespace-normal transition-all duration-300 ease-out"
+                        style={{ transform: 'translateX(-50%)' }}
+                        data-tauri-cursor-region="true"
+                    >
+                        <div className="overflow-y-auto max-h-[120px] w-full text-left pr-1.5 text-zinc-200 leading-relaxed font-medium text-[11px] break-words">
+                            {agent.rawQuery ? (
+                                <QueryContent query={agent.rawQuery} />
+                            ) : agent.query ? (
+                                <QueryContent query={agent.query} />
+                            ) : (
+                                'task'
+                            )}
                         </div>
                         {isHovered && (
                             <button
@@ -215,6 +438,7 @@ const AgentBubble = memo(function AgentBubble({
                                     setUserDismissed(true);
                                     setIsHovered(false);
                                     setIsExpanded(false);
+                                    releaseBubbleSlot(agentIdx);
                                 }}
                                 className="shrink-0 -mt-0.5 p-0.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer self-start"
                                 style={{ lineHeight: 0 }}
@@ -227,14 +451,15 @@ const AgentBubble = memo(function AgentBubble({
                     </div>
                 ) : (
                     <div
-                        className="z-40 absolute left-5 bottom-[50px] bg-zinc-950/95 dark:bg-black/95 text-zinc-100 border border-zinc-800/80 px-3 py-1.5 rounded-xl shadow-2xl text-[10px] font-medium backdrop-blur-md flex items-center gap-1.5 min-w-[150px] whitespace-normal"
+                        className="z-40 absolute left-5 bottom-[50px] bg-zinc-950/95 dark:bg-black/95 text-zinc-100 border border-zinc-800/80 px-3 py-1.5 rounded-xl shadow-2xl text-[10px] font-medium backdrop-blur-md flex items-center gap-1.5 min-w-[150px] whitespace-nowrap"
                         style={{ transform: 'translateX(-50%)', cursor: 'pointer' }}
+                        onPointerDown={e => e.stopPropagation()}
                         onClick={e => { e.stopPropagation(); setIsExpanded(true); }}
                         data-tauri-cursor-region="true"
                     >
                         <span className="text-amber-400 shrink-0">{ATTACK_PREFIXES[prefixIndex]}…</span>
-                        <span className="opacity-80 transition-all truncate max-w-[140px]">
-                            {truncatedQuery}
+                        <span className="opacity-80 transition-all truncate max-w-[140px] flex items-center gap-1.5 overflow-hidden min-w-0">
+                            <QueryContent query={agent.rawQuery || agent.query || 'task'} collapsed={true} />
                         </span>
                         {isHovered && (
                             <button
@@ -244,6 +469,7 @@ const AgentBubble = memo(function AgentBubble({
                                     setUserDismissed(true);
                                     setIsHovered(false);
                                     setIsExpanded(false);
+                                    releaseBubbleSlot(agentIdx);
                                 }}
                                 className="shrink-0 ml-0.5 p-0.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors cursor-pointer"
                                 style={{ lineHeight: 0 }}
@@ -264,18 +490,18 @@ const AgentBubble = memo(function AgentBubble({
 
 function useAvailableTasks() {
     const { pyInvoke } = usePython();
-    const workspace    = 'global';
-    const { agents }   = useAvailableAgents();
-    const [tasks,   setTasks]   = useState<IAgent[]>([]);
+    const workspace = 'global';
+    const { agents } = useAvailableAgents();
+    const [tasks, setTasks] = useState<IAgent[]>([]);
     const [isLoading, setLoading] = useState(true);
 
     const fetchTasks = useCallback(async (cancelledRef?: { current: boolean }) => {
         try {
             const res: any = await pyInvoke('sqlite', {
-                db:      workspace,
+                db: workspace,
                 command: 'query',
-                sql:     'SELECT id, metadata FROM tasks ORDER BY rowid DESC',
-                params:  [],
+                sql: 'SELECT id, metadata FROM tasks ORDER BY rowid DESC',
+                params: [],
             });
             if (cancelledRef?.current) return;
 
@@ -284,7 +510,7 @@ function useAvailableTasks() {
 
             const list: IAgent[] = rows.map((row: any) => {
                 try {
-                    const m       = JSON.parse(row.metadata);
+                    const m = JSON.parse(row.metadata);
                     const agentId = m.agent || 'villager';
                     let agentName = 'ChadBot';
 
@@ -298,6 +524,7 @@ function useAvailableTasks() {
                     }
 
                     let queryText = 'Task';
+                    let rawQuery = m.query || 'Task';
                     if (m.query) {
                         try {
                             const blocks = plainToBlocks(m.query);
@@ -312,10 +539,10 @@ function useAvailableTasks() {
                         id: row.id, name: agentName,
                         icon: m.icon || 'AlarmClockCheck',
                         timestamp: m.timestamp || 0,
-                        agent: agentId, query: queryText,
+                        agent: agentId, query: queryText, rawQuery: rawQuery,
                     };
                 } catch {
-                    return { id: row.id, name: 'Task', icon: null, timestamp: 0, agent: 'villager', query: 'Task' };
+                    return { id: row.id, name: 'Task', icon: null, timestamp: 0, agent: 'villager', query: 'Task', rawQuery: 'Task' };
                 }
             });
 
@@ -327,7 +554,8 @@ function useAvailableTasks() {
                             item.id === list[i].id &&
                             item.name === list[i].name &&
                             (item as any).agent === (list[i] as any).agent &&
-                            (item as any).query === (list[i] as any).query
+                            (item as any).query === (list[i] as any).query &&
+                            (item as any).rawQuery === (list[i] as any).rawQuery
                         )
                     ) return prev;
                     return list;
@@ -344,10 +572,10 @@ function useAvailableTasks() {
         let active = true;
         pyInvoke('db_subscribe', { db: workspace, table: 'tasks' })
             .then(() => { if (active) fetchTasks(); })
-            .catch(() => {});
+            .catch(() => { });
         return () => {
             active = false;
-            pyInvoke('db_unsubscribe', { db: workspace, table: 'tasks' }).catch(() => {});
+            pyInvoke('db_unsubscribe', { db: workspace, table: 'tasks' }).catch(() => { });
         };
     }, [workspace, fetchTasks, pyInvoke]);
 
@@ -365,17 +593,49 @@ function useAvailableTasks() {
 // ─── Root component ───────────────────────────────────────────────────────────
 
 export default function TaskBarAgent() {
-    const { tasks }    = useAvailableTasks();
+    const { tasks } = useAvailableTasks();
     const containerRef = useRef<HTMLDivElement>(null);
-    const [width, setWidth] = useState(1920);
+    const [width, setWidth] = useState(600);
     const [, setChatId] = useGlobal<string | null>('chatId', { initialValue: null });
+
+    // Dragging logic for the agent floor
+    const [position, setPosition] = useState({ x: 0, y: 0 });
+
+    const isDraggingRef = useRef(false);
+    const dragStartRef = useRef({ x: 0, y: 0 });
+    const positionRef = useRef(position);
+    positionRef.current = position;
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.button !== 0) return; // Only left click drag
+        isDraggingRef.current = true;
+        dragStartRef.current = {
+            x: e.clientX - positionRef.current.x,
+            y: e.clientY - positionRef.current.y,
+        };
+        e.currentTarget.setPointerCapture(e.pointerId);
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!isDraggingRef.current) return;
+        const newX = e.clientX - dragStartRef.current.x;
+        const newY = e.clientY - dragStartRef.current.y;
+
+        setPosition({ x: newX, y: newY });
+    };
+
+    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!isDraggingRef.current) return;
+        isDraggingRef.current = false;
+        e.currentTarget.releasePointerCapture(e.pointerId);
+    };
 
     // Agent list: real tasks or 150 dummy patrollers for empty state
     const activeAgents: AgentRecord[] = useMemo(() => {
         if (!tasks || tasks.length === 0) {
-            return Array.from({ length: 150 }, (_, i) => ({
-                id:    `dummy-${i + 1}`,
-                name:  `Patrolling Agent ${i + 1}`,
+            return Array.from({ length: 25 }, (_, i) => ({
+                id: `dummy-${i + 1}`,
+                name: `Patrolling Agent ${i + 1}`,
                 agent: 'villager',
                 query: `placeholder task ${i + 1}`,
             }));
@@ -430,10 +690,10 @@ export default function TaskBarAgent() {
     }, [activeAgents]);
 
     const layerHandle = useRef<AgentLayerHandle>({
-        positionsRef:   { current: new Float32Array(activeAgents.length) } as RefObject<Float32Array>,
-        attackStateRef: { current: new Uint8Array(activeAgents.length) }   as RefObject<Uint8Array>,
-        facingRef:      { current: new Uint8Array(activeAgents.length) }    as RefObject<Uint8Array>,
-        eidsRef:        { current: new Uint32Array(activeAgents.length) }   as RefObject<Uint32Array>,
+        positionsRef: { current: new Float32Array(activeAgents.length) } as RefObject<Float32Array>,
+        attackStateRef: { current: new Uint8Array(activeAgents.length) } as RefObject<Uint8Array>,
+        facingRef: { current: new Uint8Array(activeAgents.length) } as RefObject<Uint8Array>,
+        eidsRef: { current: new Uint32Array(activeAgents.length) } as RefObject<Uint32Array>,
     }).current;
 
     // Only real (non-dummy) agents need streaming watchers
@@ -445,47 +705,139 @@ export default function TaskBarAgent() {
         [activeAgents.map(a => a.id).join(',')],
     );
 
+    // ── Bubble slot queue (max MAX_VISIBLE_BUBBLES visible at once) ─────────
+    // Ordered oldest → newest. Only contains agentIdx values that currently
+    // hold a bubble slot. FIFO eviction: when a new bubble needs a slot and
+    // the queue is already full, the oldest holder is evicted directly via
+    // its registered setter — no re-render of the other 149 agents.
+    //
+    // Hover protection: a bubble the user is currently hovering is never
+    // evicted, no matter how long it's been sitting in the queue. Eviction
+    // skips forward to the oldest *unhovered* entry instead. If every slot
+    // in the queue happens to be hovered, the queue is allowed to briefly
+    // exceed MAX_VISIBLE_BUBBLES rather than yank a bubble out from under
+    // the cursor — reconcileBubbleQueue() trims it back down as soon as any
+    // hover ends.
+    const bubbleQueueRef = useRef<number[]>([]);
+    const bubbleSettersRef = useRef<Map<number, (visible: boolean) => void>>(new Map());
+    const hoveredSetRef = useRef<Set<number>>(new Set());
+
+    const reconcileBubbleQueue = useCallback(() => {
+        const queue = bubbleQueueRef.current;
+        while (queue.length > MAX_VISIBLE_BUBBLES) {
+            let evictPos = -1;
+            for (let i = 0; i < queue.length; i++) {
+                if (!hoveredSetRef.current.has(queue[i])) { evictPos = i; break; }
+            }
+            if (evictPos === -1) break; // everything left is hovered — leave it be
+            const evicted = queue.splice(evictPos, 1)[0];
+            bubbleSettersRef.current.get(evicted)?.(false);
+        }
+    }, []);
+
+    const requestBubbleSlot = useCallback((agentIdx: number) => {
+        const queue = bubbleQueueRef.current;
+        const existingPos = queue.indexOf(agentIdx);
+        if (existingPos !== -1) {
+            // Already holds a slot — bump to "most recent" so it's not the next evicted.
+            queue.splice(existingPos, 1);
+            queue.push(agentIdx);
+            return;
+        }
+        queue.push(agentIdx);
+        reconcileBubbleQueue();
+    }, [reconcileBubbleQueue]);
+
+    const releaseBubbleSlot = useCallback((agentIdx: number) => {
+        const queue = bubbleQueueRef.current;
+        const pos = queue.indexOf(agentIdx);
+        if (pos !== -1) queue.splice(pos, 1);
+    }, []);
+
+    const registerBubbleSetter = useCallback((agentIdx: number, setter: ((v: boolean) => void) | null) => {
+        if (setter) bubbleSettersRef.current.set(agentIdx, setter);
+        else bubbleSettersRef.current.delete(agentIdx);
+    }, []);
+
+    const setBubbleHovered = useCallback((agentIdx: number, hovered: boolean) => {
+        if (hovered) {
+            hoveredSetRef.current.add(agentIdx);
+        } else {
+            hoveredSetRef.current.delete(agentIdx);
+            // A hover just ended — if the queue grew past the cap while this
+            // (and maybe others) were protected, trim it now.
+            reconcileBubbleQueue();
+        }
+    }, [reconcileBubbleQueue]);
+
+    const [isEditing] = useGlobal('overlay-editing', { initialValue: false });
+
     return (
         <div
             ref={containerRef}
             id="agent-floor"
-            className="fixed bottom-0 left-0 w-full h-40 pointer-events-none z-50 overflow-visible"
+            className={clsx(
+                "fixed bottom-0 left-0 w-full h-full pointer-events-none z-50 overflow-visible"
+            )}
         >
             {/* ── PixiJS canvas — transparent, pointer-events:none ───────── */}
-            <div className="absolute inset-0 pointer-events-none" style={{ overflow: 'visible' }}>
-                <Application
-                    width={width}
-                    height={160}
-                    backgroundAlpha={0}
-                    antialias={false}
-                    preference="webgpu"
-                    powerPreference="high-performance"
-                >
-                    <AgentPixiLayer
-                        agents={activeAgents}
-                        containerWidth={width}
-                        layerHandle={layerHandle}
-                        streamingSet={streamingSet}
-                        onAgentClick={idx => {
-                            const id = activeAgents[idx]?.id;
-                            if (id && !id.startsWith('dummy-')) setChatId(id);
-                        }}
-                    />
-                </Application>
-            </div>
+            <div
+                className={clsx(
+                    'w-[700px] h-50 absolute cursor-pointer bottom-0 left-0',
+                    isEditing && 'pointer-events-auto border hover:ring-2',
+                )}
+                style={{
+                    transform: `translate(${position.x}px, ${position.y}px)`,
+                    willChange: 'transform',
+                }}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onDoubleClick={() => setPosition({ x: 0, y: 0 })}
+                title="Drag to reposition agents"
+                data-tauri-cursor-region={isEditing  ? "true" : "false"}
+            >
+                <div className="absolute inset-0 pointer-events-none" style={{ overflow: 'visible' }}>
+                    <Application
+                        width={width}
+                        height={300}
+                        backgroundAlpha={0}
+                        antialias={false}
+                        preference="webgpu"
+                        powerPreference="high-performance"
+                    >
+                        <AgentPixiLayer
+                            agents={activeAgents}
+                            containerWidth={width}
+                            layerHandle={layerHandle}
+                            streamingSet={streamingSet}
+                            onAgentClick={idx => {
+                                const id = activeAgents[idx]?.id;
+                                if (id && !id.startsWith('dummy-')) setChatId(id);
+                            }}
+                        />
+                    </Application>
+                </div>
 
-            {/* ── HTML overlay — bubbles + name tags, click targets ───────── */}
-            <div className="absolute inset-0 pointer-events-none overflow-visible">
-                {activeAgents.map((agent, i) => (
-                    <AgentBubble
-                        key={agent.id ?? i}
-                        agentIdx={i}
-                        agent={agent}
-                        isStreaming={!!agent.id && streamingSet.has(agent.id)}
-                        posRef={layerHandle.positionsRef as RefObject<Float32Array>}
-                        onNavigate={() => { if (agent.id) setChatId(agent.id); }}
-                    />
-                ))}
+                {/* ── HTML overlay — bubbles + name tags, click targets ───────── */}
+                <div className="absolute inset-0 pointer-events-none overflow-visible">
+                    {activeAgents.map((agent, i) => (
+                        <AgentBubble
+                            key={agent.id ?? i}
+                            agentIdx={i}
+                            agent={agent}
+                            isStreaming={!!agent.id && streamingSet.has(agent.id)}
+                            isEditing={isEditing}
+                            posRef={layerHandle.positionsRef as RefObject<Float32Array>}
+                            attackStateRef={layerHandle.attackStateRef as RefObject<Uint8Array>}
+                            onNavigate={() => { if (agent.id) setChatId(agent.id); }}
+                            requestBubbleSlot={requestBubbleSlot}
+                            releaseBubbleSlot={releaseBubbleSlot}
+                            registerBubbleSetter={registerBubbleSetter}
+                            setBubbleHovered={setBubbleHovered}
+                        />
+                    ))}
+                </div>
             </div>
 
             {/* ── Streaming watchers — invisible, one per real agent ───────── */}
