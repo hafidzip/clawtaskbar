@@ -1,5 +1,7 @@
 import sys
 import os
+import importlib.util
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
 
 # Define project root (relative to this script)
@@ -13,6 +15,12 @@ PIPELINE_DIR = os.path.join(_PROJECT_ROOT, "Pipeline")
 TOOLS_DIR = os.path.join(_PROJECT_ROOT, "Tools")
 TASK_TRIGGER_DIR = os.path.join(_PROJECT_ROOT, "TaskTrigger")
 CONFIG_JSON = os.path.join(_PYTHON_DIR, "config.json")
+
+def is_installed(package_name: str) -> bool:
+    """Returns True if the package is installed, otherwise False."""
+    return importlib.util.find_spec(package_name) is not None
+
+
 
 # Set Environment Variables for OpenChad
 os.environ["OPENCHAD_PROJECT_DIR"] = _PROJECT_ROOT
