@@ -514,6 +514,7 @@ export default function Sidebar({
     return () => clearTimeout(timer);
   }, [isCollapsedSidebar]);
 
+
   const [showPopup, setShowPopup] = useState(false);
   const [popupTop, setPopupTop] = useState(0);
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
@@ -1314,7 +1315,7 @@ export default function Sidebar({
               </div>
             </DialogTitle>
           </DialogHeader>
-          <Agents workspace={workspace} isOpen={showAgentsDialog} setOpen={setShowAgentsDialog} query={searchAgentsQuery} />
+          <Agents openInTab={true} workspace={workspace} isOpen={showAgentsDialog} setOpen={setShowAgentsDialog} query={searchAgentsQuery} />
         </DialogContent>
       </DialogUI>
       <DialogUI open={showTaskDialog} onOpenChange={setShowTaskDialog}>

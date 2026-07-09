@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { selectModel } from './components/sidebar'
 import React from 'react'
 import { usePython, usePythonEvent } from './components/usePython'
@@ -14,8 +15,11 @@ import {
 
 const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI__;
 
+import { getAllWebviews, getCurrentWebview, Webview } from '@tauri-apps/api/webview'
+import { getCurrentWebviewWindow, WebviewWindow } from '@tauri-apps/api/webviewWindow'
+
 import { register, unregister, isRegistered } from "@tauri-apps/plugin-global-shortcut"
-import { getCurrentWindow, cursorPosition, currentMonitor } from '@tauri-apps/api/window';
+import { getCurrentWindow, cursorPosition, currentMonitor, Window as TauriWindow, Monitor } from '@tauri-apps/api/window';
 import { LogicalSize, LogicalPosition } from '@tauri-apps/api/dpi';
 
 let shortcutPromiseChain = Promise.resolve();
@@ -30,7 +34,7 @@ import CustomEndpoint from './components/customendpoint'
 import McpServers from './components/mcp'
 import { useGlobal } from './components/useGlobal'
 import { Button } from './ui'
-import { AlarmCheck, Check, Code, GitBranch, Globe, HardDrive, Key, Plus, Search, Settings, X } from 'lucide-react'
+import { AlarmCheck, Check, Code, Drama, GitBranch, Globe, HardDrive, Key, ListTodo, Plus, Search, Settings, X, Info } from 'lucide-react'
 import clsx from 'clsx'
 import { Dropdown } from './components/dropdown'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -43,16 +47,19 @@ import { AnimatePresence, motion, type Variants } from 'motion/react'
 import Tasks from './components/Tasks'
 import { useDatabase, generateIdFromString, type IAgent } from './index'
 import Chat from './components/chat'
-import type { Model } from './utils'
+import AgentDialog from './components/AgentDialog'
+import Agents from './components/Agents'
+import { createWebview, OverlayAppIdContext, sleep, type Model } from './utils'
 import { useDatabaseImpl } from './components/useDatabase'
 import { sha256 } from 'js-sha256'
 import TaskBarAgent from './TaskBarAgent'
 import TimerApp from './TimerApp'
 import StopwatchApp from './StopwatchApp'
 import { createTodoListApp, normalizeTodoListMarkdown } from './TodoListApp'
+import { createBrowserApp } from './BrowserOverlay'
 
 
-export type OverlayApps = {
+export type OverlayApp = {
     dialogLabel?: string,
     dialogEvent?: string,
     id: string;
@@ -65,7 +72,7 @@ export type OverlayApps = {
     scale: number;
     html?: string;
     appname?: string;
-    box?: { width: number; height: number; color: string; opacity: number };
+    browser?: { width: number; height: number; opacity: number; contentProtection?: boolean; invisible?: boolean; url?: string; css?: string };
     todo?: string;
     data?: any;
 }
@@ -123,21 +130,6 @@ function createHtmlSourceApp(html: any): React.ComponentType {
     return HtmlSourceApp;
 }
 
-function createBoxApp(width: number, height: number, color: string, opacity: number): React.ComponentType {
-    const BoxApp = React.memo(() => (
-        <div
-            style={{
-                width,
-                height,
-                backgroundColor: color,
-                opacity,
-                borderRadius: 4,
-            }}
-        />
-    ));
-    BoxApp.displayName = 'BoxApp';
-    return BoxApp;
-}
 
 // ============================================================================
 // OverlayAppItem — memoized per-app wrapper with drag / rotate / scale
@@ -146,11 +138,13 @@ function createBoxApp(width: number, height: number, color: string, opacity: num
 // ============================================================================
 
 interface OverlayAppItemProps {
-    app: OverlayApps;
+    contentProtectedWindowRef: RefObject<TauriWindow | null>,
+    browserWindowRef: RefObject<TauriWindow | null>,
+    app: OverlayApp;
     isEditing: boolean;
     isSelected: boolean;
     onSelect: () => void;
-    onUpdate: (id: string, patch: Partial<OverlayApps>) => void;
+    onUpdate: (id: string, patch: Partial<OverlayApp>) => void;
 }
 
 const handles = [
@@ -167,6 +161,8 @@ const handles = [
 
 const OverlayAppItem = React.memo(function OverlayAppItem({
     app,
+    contentProtectedWindowRef,
+    browserWindowRef,
     isEditing,
     isSelected,
     onSelect,
@@ -176,22 +172,44 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
     const [isHovered, setIsHovered] = useState(false);
 
     // Live mutable transform values (never trigger re-renders)
-    const live = useRef({ x: app.pos.x, y: app.pos.y, rotation: app.rotation, scale: app.scale });
+    const live = useRef({
+        x: app.pos.x,
+        y: app.pos.y,
+        rotation: app.rotation,
+        scale: app.scale,
+        width: app.browser?.width ?? 500,
+        height: app.browser?.height ?? 500
+    });
 
     // Keep live ref in sync when committed state changes (e.g. from another source)
     useEffect(() => {
-        live.current = { x: app.pos.x, y: app.pos.y, rotation: app.rotation, scale: app.scale };
+        live.current = {
+            x: app.pos.x,
+            y: app.pos.y,
+            rotation: app.rotation,
+            scale: app.scale,
+            width: app.browser?.width ?? 500,
+            height: app.browser?.height ?? 500
+        };
         applyTransform();
-    }, [app.pos.x, app.pos.y, app.rotation, app.scale]);
+    }, [app.pos.x, app.pos.y, app.rotation, app.scale, app.browser?.width, app.browser?.height]);
 
     const applyTransform = useCallback(() => {
         const el = containerRef.current;
         if (!el) return;
-        const { x, y, rotation, scale } = live.current;
+        const { x, y, rotation, scale, width, height } = live.current;
         el.style.left = `calc(50% + ${x}px)`;
         el.style.top = `calc(50% + ${y}px)`;
         el.style.transform = `translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
-    }, []);
+
+        if (app.browser) {
+            const inner = el.querySelector('.browser-app-content') as HTMLElement;
+            if (inner) {
+                inner.style.width = `${width}px`;
+                inner.style.height = `${height}px`;
+            }
+        }
+    }, [app.browser]);
 
     // ---- Drag (default pointer) & Rotate (Alt+drag shortcut) ----
     const onPointerDown = useCallback((e: React.PointerEvent) => {
@@ -206,7 +224,7 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
         const origX = live.current.x;
         const origY = live.current.y;
         const origRotation = live.current.rotation;
-        const isRotate = e.altKey;
+        const isRotate = e.altKey && !app.browser;
 
         // For rotation: compute angle from center of element to pointer
         const rect = containerRef.current?.getBoundingClientRect();
@@ -292,27 +310,105 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
         const startX = e.clientX;
         const startY = e.clientY;
         const origScale = live.current.scale;
+        const origWidth = live.current.width;
+        const origHeight = live.current.height;
+        const origX = live.current.x;
+        const origY = live.current.y;
+        const rad = live.current.rotation * Math.PI / 180;
 
         const startDist = Math.hypot(startX - cx, startY - cy);
         if (startDist === 0) return;
 
         const onMove = (ev: PointerEvent) => {
-            const currentDist = Math.hypot(ev.clientX - cx, ev.clientY - cy);
-            let newScale = origScale * (currentDist / startDist);
-            newScale = Math.max(0.1, Math.min(10, newScale));
-            live.current.scale = newScale;
-            applyTransform();
+            if (app.browser) {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+
+                // Project pointer offset into the element's local coordinate space
+                // and divide by scale to get true pixel change
+                let localDx = (dx * Math.cos(rad) + dy * Math.sin(rad)) / origScale;
+                let localDy = (-dx * Math.sin(rad) + dy * Math.cos(rad)) / origScale;
+
+                let dL = 0, dR = 0, dT = 0, dB = 0;
+                if (['top-left', 'middle-left', 'bottom-left'].includes(handleName)) {
+                    dL = localDx;
+                }
+                if (['top-right', 'middle-right', 'bottom-right'].includes(handleName)) {
+                    dR = localDx;
+                }
+                if (['top-left', 'top-center', 'top-right'].includes(handleName)) {
+                    dT = localDy;
+                }
+                if (['bottom-left', 'bottom-center', 'bottom-right'].includes(handleName)) {
+                    dB = localDy;
+                }
+
+                // Enforce minimum width/height of 10px
+                let newWidth = origWidth + (dR - dL);
+                if (newWidth < 10) {
+                    if (dL !== 0) {
+                        dL = origWidth + dR - 10;
+                    }
+                    if (dR !== 0) {
+                        dR = 10 + dL - origWidth;
+                    }
+                }
+
+                let newHeight = origHeight + (dB - dT);
+                if (newHeight < 10) {
+                    if (dT !== 0) {
+                        dT = origHeight + dB - 10;
+                    }
+                    if (dB !== 0) {
+                        dB = 10 + dT - origHeight;
+                    }
+                }
+
+                const finalWidth = origWidth + dR - dL;
+                const finalHeight = origHeight + dB - dT;
+                const shiftLocalX = (dL + dR) / 2;
+                const shiftLocalY = (dT + dB) / 2;
+
+                // Project the local shift back to screen/world space
+                const shiftX = shiftLocalX * Math.cos(rad) - shiftLocalY * Math.sin(rad);
+                const shiftY = shiftLocalX * Math.sin(rad) + shiftLocalY * Math.cos(rad);
+
+                live.current.width = finalWidth;
+                live.current.height = finalHeight;
+                live.current.x = origX + shiftX;
+                live.current.y = origY + shiftY;
+
+                applyTransform();
+            } else {
+                const currentDist = Math.hypot(ev.clientX - cx, ev.clientY - cy);
+                let newScale = origScale * (currentDist / startDist);
+                newScale = Math.max(0.1, Math.min(10, newScale));
+                live.current.scale = newScale;
+                applyTransform();
+            }
         };
 
         const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
-            onUpdate(app.id, { scale: live.current.scale });
+            if (app.browser) {
+                onUpdate(app.id, {
+                    pos: { x: live.current.x, y: live.current.y },
+                    App: createBrowserApp(live.current.width, live.current.height, app.browser.opacity, contentProtectedWindowRef, browserWindowRef, app.browser.url, app.browser.css, app.browser.invisible, app.browser.contentProtection),
+                    browser: {
+                        ...app.browser,
+                        width: live.current.width,
+                        height: live.current.height,
+                    }
+                });
+            } else {
+                onUpdate(app.id, { scale: live.current.scale });
+            }
         };
 
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
-    }, [app.id, onUpdate, applyTransform]);
+    }, [app.id, app.browser, onUpdate, applyTransform]);
 
     // ---- Scale via Scroll Wheel (convenience secondary gesture) ----
     useEffect(() => {
@@ -324,18 +420,39 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
             e.preventDefault();
             e.stopPropagation();
             const delta = e.deltaY > 0 ? -0.05 : 0.05;
-            live.current.scale = Math.max(0.1, Math.min(10, live.current.scale + delta));
-            applyTransform();
-            // Debounced commit
-            clearTimeout((onWheel as any)._t);
-            (onWheel as any)._t = window.setTimeout(() => {
-                onUpdate(app.id, { scale: live.current.scale });
-            }, 150);
+            if (app.browser) {
+                const ratio = live.current.width / live.current.height;
+                const change = delta * 100;
+                const newWidth = Math.max(10, live.current.width + change);
+                const newHeight = Math.max(10, newWidth / ratio);
+                live.current.width = newWidth;
+                live.current.height = newHeight;
+                applyTransform();
+                clearTimeout((onWheel as any)._t);
+                (onWheel as any)._t = window.setTimeout(() => {
+                    onUpdate(app.id, {
+                        App: createBrowserApp(live.current.width, live.current.height, app.browser!.opacity, contentProtectedWindowRef, browserWindowRef, app.browser!.url, app.browser!.css, app.browser!.invisible, app.browser!.contentProtection),
+                        browser: {
+                            ...app.browser!,
+                            width: live.current.width,
+                            height: live.current.height,
+                        }
+                    });
+                }, 150);
+            } else {
+                live.current.scale = Math.max(0.1, Math.min(10, live.current.scale + delta));
+                applyTransform();
+                // Debounced commit
+                clearTimeout((onWheel as any)._t);
+                (onWheel as any)._t = window.setTimeout(() => {
+                    onUpdate(app.id, { scale: live.current.scale });
+                }, 150);
+            }
         };
 
         el.addEventListener('wheel', onWheel, { passive: false });
         return () => el.removeEventListener('wheel', onWheel);
-    }, [isEditing, app.id, onUpdate, applyTransform]);
+    }, [isEditing, app.id, app.browser, onUpdate, applyTransform]);
 
     const AppComponent = app.App;
 
@@ -396,47 +513,51 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
                                 />
                             ))}
                             {/* Rotation Handle */}
-                            <div
-                                style={{
-                                    position: 'absolute',
-                                    top: -20,
-                                    left: '50%',
-                                    transform: 'translateX(-50%)',
-                                    width: 2,
-                                    height: 16,
-                                    background: '#FF3B30',
-                                    pointerEvents: 'none',
-                                }}
-                            />
-                            <div
-                                onPointerDown={onRotateHandlePointerDown}
-                                style={{
-                                    position: 'absolute',
-                                    top: -26,
-                                    left: '50%',
-                                    transform: 'translateX(-50%)',
-                                    width: 10,
-                                    height: 10,
-                                    borderRadius: '50%',
-                                    background: '#FF3B30',
-                                    border: '1px solid #FFFFFF',
-                                    cursor: 'grab',
-                                    pointerEvents: 'auto',
-                                    zIndex: 12,
-                                }}
-                                title="Drag to rotate"
-                            />
+                            {!app.browser && (
+                                <>
+                                    <div
+                                        style={{
+                                            position: 'absolute',
+                                            top: -20,
+                                            left: '50%',
+                                            transform: 'translateX(-50%)',
+                                            width: 2,
+                                            height: 16,
+                                            background: '#FF3B30',
+                                            pointerEvents: 'none',
+                                        }}
+                                    />
+                                    <div
+                                        onPointerDown={onRotateHandlePointerDown}
+                                        style={{
+                                            position: 'absolute',
+                                            top: -26,
+                                            left: '50%',
+                                            transform: 'translateX(-50%)',
+                                            width: 10,
+                                            height: 10,
+                                            borderRadius: '50%',
+                                            background: '#FF3B30',
+                                            border: '1px solid #FFFFFF',
+                                            cursor: 'grab',
+                                            pointerEvents: 'auto',
+                                            zIndex: 12,
+                                        }}
+                                        title="Drag to rotate"
+                                    />
+                                </>
+                            )}
                         </>
                     )}
                 </div>
             )}
             {/* Disable pointer events on the inner app when editing so drag works */}
             <div style={{ pointerEvents: isEditing ? 'none' : 'auto' }}>
-                <AppComponent 
-                    id={app.id} 
-                    data={app.data} 
+                <AppComponent
+                    id={app.id}
+                    data={app.data}
                     onUpdateData={(data: any) => {
-                        const patch: Partial<OverlayApps> = { data };
+                        const patch: Partial<OverlayApp> = { data };
                         if (app.todo !== undefined) {
                             patch.todo = data;
                         }
@@ -444,7 +565,7 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
                             patch.html = data;
                         }
                         onUpdate(app.id, patch);
-                    }} 
+                    }}
                 />
             </div>
         </div>
@@ -535,6 +656,9 @@ export default function ContainerOverlayApp(
     const [searchQuery, setSearchQuery] = useState('');
 
     const [chatId, setChatId] = useGlobal<string | null>('chatId', { initialValue: null })
+    const [agentId, setAgentId] = useGlobal<string | null>('agentId', { initialValue: null })
+    const [showAgentsDialog, setShowAgentsDialog] = useGlobal<boolean>('showAgentsDialog', { initialValue: false })
+    const [searchAgentsQuery, setSearchAgentsQuery] = useState('');
     const [dialog, setDialog] = useGlobal<string>("overlay-app-dialog", { initialValue: '' })
     const [model, setModel] = useDatabaseImpl<Model>("model", { initialValue: { name: null, id: null } });
     const [openWithY, setOpenWithY] = useState(false)
@@ -544,13 +668,16 @@ export default function ContainerOverlayApp(
     const [showLocalModelDialog, setShowLocalModelDialog] = useGlobal('showLocalModelDialog', { initialValue: false })
     const [showCustomEndpointDialog, setShowCustomEndpointDialog] = useGlobal('showCustomEndpointDialog', { initialValue: false })
     const [setupModel, setSetupModel] = useState(false);
-    const [appsState, setAppsState] = useGlobal<OverlayApps[]>("overlay-apps", { initialValue: [] });
+    const [appsState, setAppsState] = useGlobal<OverlayApp[]>("overlay-apps", { initialValue: [] });
     const [isLoaded, setIsLoaded] = useState(false);
     const composerRef = useRef<HTMLTextAreaElement>(null);
 
-    useEffect(() => {
-        (window as any).checkricek = JSON.stringify(appsState)
-    }, [appsState])
+    const allRef = useRef<Webview[] | null>(null)
+    const contentProtectedWindowRef = useRef<TauriWindow | null>(null);
+    const browserWindowRef = useRef<TauriWindow | null>(null);
+    const mainWindowRef = useRef<TauriWindow | null>(null)
+    const mainWebviewRef = useRef<Webview | null>(null)
+    const monitorRef = useRef<Monitor | null>(null)
 
     useEffect(() => {
 
@@ -584,7 +711,7 @@ export default function ContainerOverlayApp(
                 console.warn("Initial Saved Apps:", savedApps);
 
                 // Helper to serialize defaults (excluding ComponentType `App`)
-                const serializeDefaults = (appsList: OverlayApps[]) => {
+                const serializeDefaults = (appsList: OverlayApp[]) => {
                     return JSON.stringify(appsList.map(({ App, ...rest }) => rest));
                 };
 
@@ -609,10 +736,10 @@ export default function ContainerOverlayApp(
                                 App: createHtmlSourceApp(item.html)
                             };
                         }
-                        if (item.box) {
+                        if (item.browser) {
                             return {
                                 ...item,
-                                App: createBoxApp(item.box.width, item.box.height, item.box.color, item.box.opacity)
+                                App: createBrowserApp(item.browser.width, item.browser.height, item.browser.opacity, item.browser.url, item.browser.css, item.browser.invisible, item.browser.contentProtection)
                             };
                         }
                         if (item.todo) {
@@ -622,7 +749,7 @@ export default function ContainerOverlayApp(
                             };
                         }
                         return null;
-                    }).filter(Boolean) as OverlayApps[];
+                    }).filter(Boolean) as OverlayApp[];
 
                     setAppsState(loadedApps);
                 }
@@ -639,12 +766,13 @@ export default function ContainerOverlayApp(
 
         const timer = setTimeout(async () => {
             try {
+                const serialized = appsState.map(({ App, ...rest }) => rest);
                 await pyInvoke("sqlite", {
                     db: "global",
                     table: "apps",
                     command: "execute",
                     sql: `INSERT OR REPLACE INTO apps (id, data) VALUES (?, ?)`,
-                    params: ['1', JSON.stringify(appsState)]
+                    params: ['1', JSON.stringify(serialized)]
                 });
             } catch (err) {
                 console.error("Error saving appsState to database:", err);
@@ -654,7 +782,96 @@ export default function ContainerOverlayApp(
         return () => clearTimeout(timer);
     }, [appsState, isLoaded]);
 
+    useEffect(() => {
+        (async () => {
+
+            if (!allRef.current) allRef.current = await getAllWebviews();
+            if (!mainWindowRef.current) mainWindowRef.current = await getCurrentWindow();
+            if (!mainWebviewRef.current) mainWebviewRef.current = await getCurrentWebview();
+            if (!monitorRef.current) monitorRef.current = await currentMonitor();
+
+            const all = allRef.current ? allRef.current : await getAllWebviews();
+            const win = mainWindowRef.current ? mainWindowRef.current : await getCurrentWindow();
+            const main = mainWebviewRef.current ? mainWebviewRef.current : await getCurrentWebview();
+            const monitor = monitorRef.current ? monitorRef.current : await currentMonitor();
+
+
+            if (monitor) {
+                if (!contentProtectedWindowRef.current) {
+                    contentProtectedWindowRef.current = new TauriWindow(
+                        'webview-content-protected',
+                        {
+                            parent: win,
+                            width: monitor.size.width,
+                            height: monitor.size.height,
+                            x: monitor.position.x,
+                            y: monitor.position.y,
+                            // alwaysOnTop: true,
+                            decorations: false,
+                            resizable: false,
+                            maximized: true,
+                            transparent: true,
+                            contentProtected: true,
+                        }
+                    )
+                    await sleep(250);
+                    await contentProtectedWindowRef.current.setIgnoreCursorEvents(true);
+                }
+
+                if (!browserWindowRef.current) {
+                    browserWindowRef.current = new TauriWindow(
+                        'webview-browser',
+                        {
+                            parent: win,
+                            width: monitor.size.width,
+                            height: monitor.size.height,
+                            x: monitor.position.x,
+                            y: monitor.position.y,
+                            // alwaysOnTop: true,
+                            decorations: false,
+                            resizable: false,
+                            maximized: true,
+                            transparent: true,
+                        }
+                    )
+                    await sleep(250);
+                    await browserWindowRef.current.setIgnoreCursorEvents(true);
+                }
+            }
+
+            appsState.forEach(async (app) => {
+                if (app.browser) {
+                    const label = `webview-agent-${app.id}`
+                    const existing = all.find(w => w.label === label);
+                    if (!existing) {
+                        const w = await createWebview(
+                            label,
+                            win,
+                            main,
+                            null,
+                            {
+                                url: 'https://example.com/', //(browser.url && /^https?:\/\//.test(browser.url)) ? browser.url : 'about:blank',
+                                width: 500,
+                                height: 500,
+                                x: 0,
+                                y: 0,
+                            });
+                        if (w) {
+                            if (browserWindowRef.current && contentProtectedWindowRef.current) {
+                                await sleep(250)
+                                await w.reparent(app.browser.contentProtection ? contentProtectedWindowRef.current : browserWindowRef.current)
+                            }
+                        }
+                    }
+                }
+            })
+        })()
+    }, [appsState])
+
     const [isEditing, setIsEditing] = useGlobal('overlay-editing', { initialValue: false });
+    const isEditingRef = useRef(isEditing);
+    isEditingRef.current = isEditing;
+
     const [isCreateTask, setIsCreateTask] = useGlobal('overlay-create-task', { initialValue: false });
     const [selectedAppId, setSelectedAppId] = useGlobal('overlay-selected-app-id', { initialValue: '' });
     const [animateExit, setAnimateExit] = useState(true);
@@ -666,13 +883,16 @@ export default function ContainerOverlayApp(
     const [addSourceContent, setAddSourceContent] = useState('');
     const [editingAppId, setEditingAppId] = useState<string | null>(null);
 
-    // State for the "Add Box" dialog
-    const [addBoxOpen, setAddBoxOpen] = useState(false);
-    const [editingBoxId, setEditingBoxId] = useState<string | null>(null);
-    const [boxWidth, setBoxWidth] = useState('200');
-    const [boxHeight, setBoxHeight] = useState('200');
-    const [boxColor, setBoxColor] = useState('#3b82f6');
-    const [boxOpacity, setBoxOpacity] = useState('1');
+    // State for the "Add Browser" dialog
+    const [addBrowserOpen, setAddBrowserOpen] = useState(false);
+    const [editingBrowserId, setEditingBrowserId] = useState<string | null>(null);
+    const [browserWidth, setBrowserWidth] = useState('500');
+    const [browserHeight, setBrowserHeight] = useState('500');
+    const [browserOpacity, setBrowserOpacity] = useState('1');
+    const [browserContentProtection, setBrowserContentProtection] = useState(false);
+    const [browserInvisible, setBrowserInvisible] = useState(false);
+    const [browserUrl, setBrowserUrl] = useState('');
+    const [browserCss, setBrowserCss] = useState('');
 
 
 
@@ -683,9 +903,9 @@ export default function ContainerOverlayApp(
     }, [appsState]);
 
     // Undo/Redo history tracking state & refs
-    const pastRef = useRef<OverlayApps[][]>([]);
-    const futureRef = useRef<OverlayApps[][]>([]);
-    const lastStateRef = useRef<OverlayApps[]>(appsState);
+    const pastRef = useRef<OverlayApp[][]>([]);
+    const futureRef = useRef<OverlayApp[][]>([]);
+    const lastStateRef = useRef<OverlayApp[]>(appsState);
     const isUndoRedoingRef = useRef(false);
     const [, setCanUndo] = useState(false);
     const [, setCanRedo] = useState(false);
@@ -715,7 +935,7 @@ export default function ContainerOverlayApp(
     }, [setAppsState]);
 
     const duplicateApp = useCallback((id: string) => {
-        const originalApp = appsStateRef.current.find((a : OverlayApps) => a.id === id);
+        const originalApp = appsStateRef.current.find((a: OverlayApp) => a.id === id);
         if (!originalApp) return;
 
         const newId = uuidv4();
@@ -728,7 +948,7 @@ export default function ContainerOverlayApp(
             }
         };
 
-        setAppsState((prev: OverlayApps[]) => [...prev, duplicatedApp]);
+        setAppsState((prev: OverlayApp[]) => [...prev, duplicatedApp]);
         setSelectedAppId(newId);
     }, [setAppsState, setSelectedAppId]);
 
@@ -765,10 +985,19 @@ export default function ContainerOverlayApp(
         setEditingAppId(null);
     };
 
+    const setIgnoreCursorEvents = async (ignore: boolean, App?: OverlayApp) => {
+        // contentProtectedWindow: pass through only when cursor is over a browser app with contentProtection=true
+        await contentProtectedWindowRef.current?.setIgnoreCursorEvents(ignore || isEditingRef.current || !App?.browser?.contentProtection);
+        // browserWindow: pass through only when cursor is over a browser app with contentProtection=false/unset
+        // If App has no .browser (e.g. TimerApp), !App?.browser is true → keep ignoring so main window gets the click
+        await browserWindowRef.current?.setIgnoreCursorEvents(ignore || isEditingRef.current || !App?.browser || !!App?.browser?.contentProtection);
+        await mainWindowRef.current?.setIgnoreCursorEvents(ignore);
+    }
+
     useEffect(() => {
         if (!isTauri) return;
 
-        const win = getCurrentWindow();
+        const win = mainWindowRef.current ? mainWindowRef.current : getCurrentWindow();
         let winPos = { x: 0, y: 0 };
         let scale = 1;
         let active = true;
@@ -817,7 +1046,7 @@ export default function ContainerOverlayApp(
 
         if (isEditing || isCreateTask) {
             lastIgnore = false;
-            win.setIgnoreCursorEvents(false).catch(err => console.error(err));
+            setIgnoreCursorEvents(false).catch(err => console.error(err));
             win.setFocusable(true).catch(err => console.error(err));
             win.setFocus().catch(err => console.error(err));
         } else {
@@ -840,6 +1069,7 @@ export default function ContainerOverlayApp(
                     const elements = document.querySelectorAll('[data-tauri-cursor-region=true]');
 
                     let overRegion = isInputFocused;
+                    let App;
                     if (!overRegion) {
                         for (let i = 0; i < elements.length; i++) {
                             const el = elements[i];
@@ -850,6 +1080,8 @@ export default function ContainerOverlayApp(
                                 localY >= rect.top &&
                                 localY <= rect.bottom
                             ) {
+                                const appId = el.getAttribute('data-app-id');
+                                App = appsStateRef.current.find((a: OverlayApp) => a.id === appId);
                                 overRegion = true;
                                 break;
                             }
@@ -859,7 +1091,7 @@ export default function ContainerOverlayApp(
                     const nextIgnore = !overRegion;
                     if (active && lastIgnore !== nextIgnore) {
                         lastIgnore = nextIgnore;
-                        await win.setIgnoreCursorEvents(nextIgnore);
+                        await setIgnoreCursorEvents(nextIgnore, App);
                         await win.setFocusable(!nextIgnore);
                         if (!nextIgnore) {
                             // Cursor just entered an interactive region — steal focus so
@@ -881,8 +1113,8 @@ export default function ContainerOverlayApp(
     }, [isEditing, isCreateTask]);
 
     // Stable callback: update a single app's transform without replacing the whole array reference for siblings
-    const handleAppUpdate = useCallback((id: string, patch: Partial<OverlayApps>) => {
-        setAppsState((prev: OverlayApps[]) =>
+    const handleAppUpdate = useCallback((id: string, patch: Partial<OverlayApp>) => {
+        setAppsState((prev: OverlayApp[]) =>
             prev.map(a => a.id === id ? { ...a, ...patch } : a)
         );
     }, [setAppsState]);
@@ -890,20 +1122,23 @@ export default function ContainerOverlayApp(
     const handleMenuAction = useCallback((id: string, action: string) => {
         switch (action) {
             case 'edit': {
-                const item = appsStateRef.current.find((a : OverlayApps) => a.id === id);
+                const item = appsStateRef.current.find((a: OverlayApp) => a.id === id);
                 if (!item) break;
                 if (item.html) {
                     setAddSourceContent(item.html);
                     setAddSourceType('html');
                     setEditingAppId(id);
                 }
-                if (item.box) {
-                    setBoxWidth(String(item.box.width));
-                    setBoxHeight(String(item.box.height));
-                    setBoxColor(item.box.color);
-                    setBoxOpacity(String(item.box.opacity));
-                    setEditingBoxId(id);
-                    setAddBoxOpen(true);
+                if (item.browser) {
+                    setBrowserWidth(String(item.browser.width));
+                    setBrowserHeight(String(item.browser.height));
+                    setBrowserOpacity(String(item.browser.opacity));
+                    setBrowserContentProtection(!!item.browser.contentProtection);
+                    setBrowserInvisible(!!item.browser.invisible);
+                    setBrowserUrl(item.browser.url ?? '');
+                    setBrowserCss(item.browser.css ?? '');
+                    setEditingBrowserId(id);
+                    setAddBrowserOpen(true);
                 }
                 if (item.todo) {
                     setAddSourceContent(typeof item.todo === 'string' ? item.todo : '');
@@ -912,15 +1147,31 @@ export default function ContainerOverlayApp(
                 }
                 break;
             }
+            case 'toggle-content-protection':
+                setAppsState((prev: OverlayApp[]) =>
+                    prev.map(a => a.id === id && a.browser ? {
+                        ...a,
+                        browser: { ...a.browser, contentProtection: !a.browser.contentProtection }
+                    } : a)
+                );
+                break;
+            case 'toggle-invisible':
+                setAppsState((prev: OverlayApp[]) =>
+                    prev.map(a => a.id === id && a.browser ? {
+                        ...a,
+                        browser: { ...a.browser, invisible: !a.browser.invisible }
+                    } : a)
+                );
+                break;
             case 'bring-to-front':
-                setAppsState((prev: OverlayApps[]) => {
+                setAppsState((prev: OverlayApp[]) => {
                     const item = prev.find(a => a.id === id);
                     if (!item) return prev;
                     return [...prev.filter(a => a.id !== id), item];
                 });
                 break;
             case 'send-to-back':
-                setAppsState((prev: OverlayApps[]) => {
+                setAppsState((prev: OverlayApp[]) => {
                     const item = prev.find(a => a.id === id);
                     if (!item) return prev;
                     return [item, ...prev.filter(a => a.id !== id)];
@@ -939,7 +1190,7 @@ export default function ContainerOverlayApp(
                 handleAppUpdate(id, { pos: { x: 0, y: 0 }, scale: 1, rotation: 0 });
                 break;
             case 'delete':
-                setAppsState((prev: OverlayApps[]) => prev.filter(a => a.id !== id));
+                setAppsState((prev: OverlayApp[]) => prev.filter(a => a.id !== id));
                 if (selectedAppId === id) {
                     setSelectedAppId('');
                 }
@@ -1050,10 +1301,26 @@ export default function ContainerOverlayApp(
                 openUrl(href); // open in system browser
             }
         }
+        const onOpenChat = (e: Event) => {
+            const data = (e as CustomEvent).detail;
+            setChatId(data?.chatId);
+            setIsEditing(true);
+            setOpenWithY(true);
+        };
+        const onOpenAgent = (e: Event) => {
+            const data = (e as CustomEvent).detail;
+            setAgentId(data?.agentId);
+            setIsEditing(true);
+            setOpenWithY(true);
+        };
 
         window.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('openChat', onOpenChat);
+        window.addEventListener('openAgent', onOpenAgent);
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('openChat', onOpenChat);
+            window.removeEventListener('openAgent', onOpenAgent);
         }
     }, [mounted, isEditing, selectedAppId, handleMenuAction, undo, redo, duplicateApp, dialog]);
 
@@ -1153,7 +1420,16 @@ export default function ContainerOverlayApp(
                             setIsEditing(!isEditing);
                             setOpenWithY(false);
                             setDialog('')
+                            setChatId(null);
+                            setAgentId(null);
                             setIsCreateTask(false);
+                            setShowTaskDialog(false);
+                            setIsCreateTask(false);
+                            setShowMcpDialog(false);
+                            setShowCredentialsDialog(false);
+                            setShowCustomEndpointDialog(false);
+                            setShowLocalModelDialog(false);
+                            setShowAgentsDialog(false);
                         })
                     }
 
@@ -1165,6 +1441,8 @@ export default function ContainerOverlayApp(
                             setOpenWithY(false);
                             setIsEditing(false);
                             setDialog('')
+                            setAgentId(null);
+                            setChatId(null);
                             setShowTaskDialog(false);
                             setShowMcpDialog(false);
                             setShowCredentialsDialog(false);
@@ -1177,12 +1455,31 @@ export default function ContainerOverlayApp(
                             setOpenWithY(true);
                             setIsEditing(true);
                             setDialog('')
+                            setAgentId(null);
+                            setChatId(null);
                             setShowTaskDialog(true);
                             setIsCreateTask(false);
                             setShowMcpDialog(false);
                             setShowCredentialsDialog(false);
                             setShowCustomEndpointDialog(false);
                             setShowLocalModelDialog(false);
+                            setShowAgentsDialog(false);
+                        })
+                    }
+                    if (!(await isRegistered("CmdOrCtrl+Shift+G"))) {
+                        await register("CmdOrCtrl+Shift+G", async () => {
+                            setOpenWithY(true);
+                            setIsEditing(true);
+                            setDialog('')
+                            setAgentId(null);
+                            setChatId(null);
+                            setShowTaskDialog(false);
+                            setIsCreateTask(false);
+                            setShowMcpDialog(false);
+                            setShowCredentialsDialog(false);
+                            setShowCustomEndpointDialog(false);
+                            setShowLocalModelDialog(false);
+                            setShowAgentsDialog(true);
                         })
                     }
                 } catch (err) {
@@ -1194,6 +1491,8 @@ export default function ContainerOverlayApp(
                             setOpenWithY(false);
                             setAnimateExit(false);
                             setDialog('')
+                            setAgentId(null);
+                            setChatId(null);
                             setIsEditing(false);
                             setShowTaskDialog(false);
                             setIsCreateTask(false);
@@ -1201,6 +1500,7 @@ export default function ContainerOverlayApp(
                             setShowCredentialsDialog(false);
                             setShowCustomEndpointDialog(false);
                             setShowLocalModelDialog(false);
+                            setShowAgentsDialog(false);
                         })
                     }
                 } catch (err) {
@@ -1220,6 +1520,9 @@ export default function ContainerOverlayApp(
                     }
                     if (await isRegistered("CmdOrCtrl+Shift+Y")) {
                         await unregister("CmdOrCtrl+Shift+Y");
+                    }
+                    if (await isRegistered("CmdOrCtrl+Shift+G")) {
+                        await unregister("CmdOrCtrl+Shift+G");
                     }
                 } catch (err) {
                     console.error("Error unregistering CmdOrCtrl+Shift+E:", err);
@@ -1244,13 +1547,14 @@ export default function ContainerOverlayApp(
     }, [mounted])
 
     useEffect(() => {
-        if (openWithY && !showTaskDialog && chatId === null) {
+        if (openWithY && !showTaskDialog && !showAgentsDialog && (chatId === null && agentId === null)) {
             setIsEditing(false);
             setOpenWithY(false);
         }
-    }, [openWithY, showTaskDialog, chatId])
+    }, [openWithY, showTaskDialog, showAgentsDialog, chatId, agentId])
 
-    const selectedApp = appsState.find((app: OverlayApps) => app.id === selectedAppId);
+
+    const selectedApp = appsState.find((app: OverlayApp) => app.id === selectedAppId);
 
 
 
@@ -1268,6 +1572,7 @@ export default function ContainerOverlayApp(
                 )}
                 onPointerDown={handleContainerPointerDown}
             >
+                <TaskBarAgent />
                 {isLoaded && <>
                     <AnimatePresence custom={animateExit}>
                         {isCreateTask && (
@@ -1422,9 +1727,9 @@ export default function ContainerOverlayApp(
                     <AnimatePresence>
                         {(isEditing) && typeof chatId === "string" && <div className='absolute top-0 left-0 bg-black/25 w-full h-full' style={{ zIndex: 99999999999999 }}>
                             <div className='w-full h-full flex items-center justify-center'>
-                                <div onClick={() => { setChatId(null) }} className='absolute w-full h-full bg-transparent' />
+                                <div onClick={() => { setChatId(null); setAgentId(null); }} className='absolute w-full h-full bg-transparent' />
                                 <div className='w-[90vw] h-[90vh] bg-card border border-[hsl(var(--chat-border))] absolute overflow-hidden'>
-                                    <div onClick={() => { setChatId(null) }} className="absolute right-5 top-5 cursor-pointer z-10">
+                                    <div onClick={() => { setChatId(null); setAgentId(null); }} className="absolute right-5 top-5 cursor-pointer z-10">
                                         <X />
                                     </div>
                                     <Chat
@@ -1435,27 +1740,48 @@ export default function ContainerOverlayApp(
                             </div>
                         </div>}
                     </AnimatePresence>
+                    <AnimatePresence>
+                        {(isEditing) && typeof agentId === "string" && <div className='absolute top-0 left-0 bg-black/25 w-full h-full' style={{ zIndex: 99999999999999 }}>
+                            <div className='w-full h-full flex items-center justify-center'>
+                                <div onClick={() => { setAgentId(null); setChatId(null); }} className='absolute w-full h-full bg-transparent' />
+                                <div className='w-[90vw] h-[90vh] bg-card border border-[hsl(var(--chat-border))] absolute overflow-hidden p-6'>
+                                    <div onClick={() => { setAgentId(null); setChatId(null); }} className="absolute right-5 top-5 cursor-pointer z-10">
+                                        <X />
+                                    </div>
+                                    <AgentDialog
+                                        id={agentId}
+                                        open={true}
+                                    />
+                                </div>
+                            </div>
+                        </div>}
+                    </AnimatePresence>
                     <ContextMenu key={isEditing ? "editing" : "default"}>
                         <ContextMenuTrigger disabled={!isEditing}>
                             <div style={{ position: 'absolute', inset: 0 }}>
-                                {appsState.map((app: OverlayApps) => (
-                                    <OverlayAppItem
-                                        key={app.id}
-                                        app={app}
-                                        isEditing={isEditing && dialog === ''}
-                                        isSelected={app.id === selectedAppId && (
-                                            !showCredentialsDialog &&
-                                            !showTaskDialog &&
-                                            !showCustomEndpointDialog &&
-                                            !showLocalModelDialog &&
-                                            !showCredentialsDialog &&
-                                            chatId === null
-                                        )}
-                                        onSelect={() => {
-                                            if (dialog == '') setSelectedAppId(app.id)
-                                        }}
-                                        onUpdate={handleAppUpdate}
-                                    />
+                                {appsState.map((app: OverlayApp) => (
+                                    <OverlayAppIdContext.Provider value={app.id}>
+                                        <OverlayAppItem
+                                            contentProtectedWindowRef={contentProtectedWindowRef}
+                                            browserWindowRef={browserWindowRef}
+                                            key={app.id}
+                                            app={app}
+                                            isEditing={isEditing && dialog === ''}
+                                            isSelected={app.id === selectedAppId && (
+                                                !showCredentialsDialog &&
+                                                !showTaskDialog &&
+                                                !showCustomEndpointDialog &&
+                                                !showLocalModelDialog &&
+                                                !showCredentialsDialog &&
+                                                chatId === null &&
+                                                agentId === null
+                                            )}
+                                            onSelect={() => {
+                                                if (dialog == '') setSelectedAppId(app.id)
+                                            }}
+                                            onUpdate={handleAppUpdate}
+                                        />
+                                    </OverlayAppIdContext.Provider>
                                 ))}
                             </div>
                         </ContextMenuTrigger>
@@ -1463,15 +1789,37 @@ export default function ContainerOverlayApp(
                         <ContextMenuContent className="w-48 bg-zinc-950/95 border border-zinc-800 text-zinc-300 font-sans backdrop-blur-md">
                             {selectedApp ? (
                                 <>
-                                    {(selectedApp.html || selectedApp.box || selectedApp.todo) && (
+                                    {(selectedApp.html || selectedApp.browser || selectedApp.todo) && (
                                         <>
                                             <ContextMenuItem
                                                 className="cursor-pointer focus:bg-zinc-850 focus:text-white"
                                                 onSelect={() => handleMenuAction(selectedAppId, 'edit')}
                                             >
-                                                {selectedApp.box ? 'Edit Box' : selectedApp.todo ? 'Edit To-Do List' : 'Edit Source'}
+                                                {selectedApp.browser ? 'Edit Browser' : selectedApp.todo ? 'Edit To-Do List' : 'Edit Source'}
                                             </ContextMenuItem>
-                                            <ContextMenuSeparator className="bg-zinc-800" />
+                                            {selectedApp.browser && (
+                                                <>
+                                                    <ContextMenuItem
+                                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center justify-between"
+                                                        onSelect={() => handleMenuAction(selectedAppId, 'toggle-content-protection')}
+                                                    >
+                                                        <span>Content Protection</span>
+                                                        <span className="text-xs text-muted-foreground font-medium">
+                                                            {selectedApp.browser.contentProtection ? 'ON' : 'OFF'}
+                                                        </span>
+                                                    </ContextMenuItem>
+                                                    <ContextMenuItem
+                                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center justify-between"
+                                                        onSelect={() => handleMenuAction(selectedAppId, 'toggle-invisible')}
+                                                    >
+                                                        <span>Invisible</span>
+                                                        <span className="text-xs text-muted-foreground font-medium">
+                                                            {selectedApp.browser.invisible ? 'ON' : 'OFF'}
+                                                        </span>
+                                                    </ContextMenuItem>
+                                                </>
+                                            )}
+                                            {(selectedApp.dialogEvent && selectedApp.dialogLabel) && <ContextMenuSeparator className="bg-zinc-800" />}
                                         </>
                                     )}
                                     {(selectedApp.dialogEvent && selectedApp.dialogLabel) && (
@@ -1489,18 +1837,22 @@ export default function ContainerOverlayApp(
                                             <ContextMenuSeparator className="bg-zinc-800" />
                                         </>
                                     )}
-                                    <ContextMenuItem
-                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white"
-                                        onSelect={() => handleMenuAction(selectedAppId, 'bring-to-front')}
-                                    >
-                                        Bring to Front
-                                    </ContextMenuItem>
-                                    <ContextMenuItem
-                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white"
-                                        onSelect={() => handleMenuAction(selectedAppId, 'send-to-back')}
-                                    >
-                                        Send to Back
-                                    </ContextMenuItem>
+                                    {selectedApp.browser && (
+                                        <ContextMenuItem
+                                            className="cursor-pointer focus:bg-zinc-850 focus:text-white"
+                                            onSelect={() => handleMenuAction(selectedAppId, 'bring-to-front')}
+                                        >
+                                            Bring to Front
+                                        </ContextMenuItem>
+                                    )}
+                                    {!selectedApp.browser && (
+                                        <ContextMenuItem
+                                            className="cursor-pointer focus:bg-zinc-850 focus:text-white"
+                                            onSelect={() => handleMenuAction(selectedAppId, 'send-to-back')}
+                                        >
+                                            Send to Back
+                                        </ContextMenuItem>
+                                    )}
                                     <ContextMenuSeparator className="bg-zinc-800" />
                                     <ContextMenuItem
                                         className="cursor-pointer focus:bg-zinc-850 focus:text-white"
@@ -1508,24 +1860,28 @@ export default function ContainerOverlayApp(
                                     >
                                         Center Source
                                     </ContextMenuItem>
-                                    <ContextMenuItem
-                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white"
-                                        onSelect={() => handleMenuAction(selectedAppId, 'reset-scale')}
-                                    >
-                                        Reset Scale
-                                    </ContextMenuItem>
-                                    <ContextMenuItem
-                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white"
-                                        onSelect={() => handleMenuAction(selectedAppId, 'reset-rotation')}
-                                    >
-                                        Reset Rotation
-                                    </ContextMenuItem>
-                                    <ContextMenuItem
+                                    {!selectedApp.browser && (
+                                        <ContextMenuItem
+                                            className="cursor-pointer focus:bg-zinc-850 focus:text-white"
+                                            onSelect={() => handleMenuAction(selectedAppId, 'reset-scale')}
+                                        >
+                                            Reset Scale
+                                        </ContextMenuItem>
+                                    )}
+                                    {!selectedApp.browser && (
+                                        <ContextMenuItem
+                                            className="cursor-pointer focus:bg-zinc-850 focus:text-white"
+                                            onSelect={() => handleMenuAction(selectedAppId, 'reset-rotation')}
+                                        >
+                                            Reset Rotation
+                                        </ContextMenuItem>
+                                    )}
+                                    {!selectedApp.browser && (<ContextMenuItem
                                         className="cursor-pointer focus:bg-zinc-850 focus:text-white"
                                         onSelect={() => handleMenuAction(selectedAppId, 'reset-transform')}
                                     >
                                         Reset Transform
-                                    </ContextMenuItem>
+                                    </ContextMenuItem>)}
                                     <ContextMenuSeparator className="bg-zinc-800" />
                                     <ContextMenuItem
                                         className="cursor-pointer text-red-400 focus:bg-red-950/40 focus:text-red-300"
@@ -1577,6 +1933,32 @@ export default function ContainerOverlayApp(
                     </Button>
                     <Dropdown
                         content={[
+                            {
+                                content: <div> Add Browser </div>,
+                                shortcut: <Globe className='w-4 h-4' />,
+                                children: null,
+                                separator: false,
+                                trigger: () => {
+                                    setBrowserWidth('500');
+                                    setBrowserHeight('500');
+                                    setBrowserOpacity('1');
+                                    setBrowserContentProtection(false);
+                                    setBrowserInvisible(false);
+                                    setBrowserUrl('');
+                                    setBrowserCss('');
+                                    setAddBrowserOpen(true);
+                                }
+                            },
+                            {
+                                content: <div> Add HTML </div>,
+                                shortcut: <Code size={16} />,
+                                children: null,
+                                separator: false,
+                                trigger: () => {
+                                    setAddSourceContent('');
+                                    setAddSourceType('html');
+                                }
+                            },
                             ...AppRegistry.map((app) => {
                                 return {
                                     content: <div> Add {app.name} </div>,
@@ -1584,7 +1966,7 @@ export default function ContainerOverlayApp(
                                     children: null,
                                     separator: false,
                                     trigger: () => {
-                                        setAppsState((appsState: OverlayApps[]) => [...appsState, {
+                                        setAppsState((appsState: OverlayApp[]) => [...appsState, {
                                             id: uuidv4(),
                                             appname: app.name,
                                             ...(app.dialogLabel && { dialogLabel: app.dialogLabel }),
@@ -1602,31 +1984,8 @@ export default function ContainerOverlayApp(
                                 }
                             }),
                             {
-                                content: <div> Add HTML </div>,
-                                shortcut: <Code size={16} />,
-                                children: null,
-                                separator: false,
-                                trigger: () => {
-                                    setAddSourceContent('');
-                                    setAddSourceType('html');
-                                }
-                            },
-                            {
-                                content: <div> Add Box </div>,
-                                shortcut: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><rect x="3" y="3" width="18" height="18" rx="2" /></svg>,
-                                children: null,
-                                separator: false,
-                                trigger: () => {
-                                    setBoxWidth('200');
-                                    setBoxHeight('200');
-                                    setBoxColor('#3b82f6');
-                                    setBoxOpacity('1');
-                                    setAddBoxOpen(true);
-                                }
-                            },
-                            {
                                 content: <div> Add ToDo List </div>,
-                                shortcut: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M9 11l3 3L22 4" /><rect x="1" y="4" width="22" height="16" rx="2" /></svg>,
+                                shortcut: <ListTodo className='w-4 h-4' />,
                                 children: null,
                                 separator: false,
                                 trigger: () => {
@@ -1643,6 +2002,15 @@ export default function ContainerOverlayApp(
                     </Dropdown>
                     <Dropdown
                         content={[
+                            {
+                                content: <div> Agents </div>,
+                                shortcut: <Drama size={16} />,
+                                children: null,
+                                separator: false,
+                                trigger: () => {
+                                    setShowAgentsDialog(true);
+                                }
+                            },
                             ...(typeof window !== 'undefined' && !!(window as any).__TAURI__) ? [{
                                 content: <div> Local Models </div>,
                                 shortcut: <HardDrive size={16} />,
@@ -1907,6 +2275,27 @@ export default function ContainerOverlayApp(
                     </DialogContent>
                 </DialogUI>
             }
+            {
+                <DialogUI open={showAgentsDialog} onOpenChange={setShowAgentsDialog}>
+                    <DialogContent className="max-w-4xl h-[80vh] flex flex-col border-accent/20 bg-card p-0 overflow-hidden shadow-2xl">
+                        <DialogHeader className="px-6">
+                            <DialogTitle className="text-lg font-medium pt-10 text-foreground/90">
+                                <div className="relative w-full border border-[hsl(var(--chat-border))] flex items-center gap-2 bg-[hsl(var(--float))] rounded-full px-4 shadow-sm focus-within:ring-1 focus-within:ring-accent/30 transition-all">
+                                    <Search className="w-4 h-4 text-muted-foreground" />
+                                    <input
+                                        placeholder="Search agents..."
+                                        className="bg-transparent border-none p-2 w-full h-10 focus-visible:ring-0 text-sm"
+                                        value={searchAgentsQuery}
+                                        onChange={(e) => setSearchAgentsQuery(e.target.value)}
+                                        autoFocus
+                                    />
+                                </div>
+                            </DialogTitle>
+                        </DialogHeader>
+                        <Agents workspace={'global'} isOpen={showAgentsDialog} setOpen={setShowAgentsDialog} query={searchAgentsQuery} />
+                    </DialogContent>
+                </DialogUI>
+            }
             {isEditing && <DialogUI open={addSourceType !== null} onOpenChange={(open) => { if (!open) closeDialog(); }}>
                 <DialogContent className="max-w-2xl flex flex-col border-accent/20 bg-card p-0 overflow-hidden shadow-2xl">
                     <DialogHeader className="px-6 pt-5 pb-3 border-b border-[hsl(var(--chat-border))]">
@@ -1948,8 +2337,8 @@ export default function ContainerOverlayApp(
                             placeholder={addSourceType === 'html'
                                 ? '<div style="color: white; font-size: 24px;">\n  Hello World\n</div>'
                                 : addSourceType === 'todo'
-                                ? '# My Tasks\n\n- [ ] Task 1\n- [x] Done task\n- [ ] Task 3'
-                                : '# Hello World\n\nThis is **MDX** content with <span style="color:cyan">inline HTML</span>.'}
+                                    ? '# My Tasks\n\n- [ ] Task 1\n- [x] Done task\n- [ ] Task 3'
+                                    : '# Hello World\n\nThis is **MDX** content with <span style="color:cyan">inline HTML</span>.'}
                             className="w-full relative min-h-[200px] max-h-[400px] resize-y rounded-lg border border-[hsl(var(--chat-border))] bg-background p-4 font-mono text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/50"
                             spellCheck={false}
                             autoFocus
@@ -1959,8 +2348,8 @@ export default function ContainerOverlayApp(
                                 {addSourceType === 'html'
                                     ? 'Paste any valid HTML.'
                                     : addSourceType === 'todo'
-                                    ? 'Use # Title for heading, - [ ] Task for items, - [x] Task for completed.'
-                                    : 'Write React Markdown.'}
+                                        ? 'Use # Title for heading, - [ ] Task for items, - [x] Task for completed.'
+                                        : 'Write React Markdown.'}
                             </p>
                             <div className="flex items-center gap-2">
                                 <Button
@@ -1984,7 +2373,7 @@ export default function ContainerOverlayApp(
                                             : createHtmlSourceApp(finalContent);
 
                                         if (editingAppId) {
-                                            setAppsState((prev: OverlayApps[]) =>
+                                            setAppsState((prev: OverlayApp[]) =>
                                                 prev.map(a => a.id === editingAppId ? {
                                                     ...a,
                                                     App,
@@ -1994,7 +2383,7 @@ export default function ContainerOverlayApp(
                                                 } : a)
                                             );
                                         } else {
-                                            const newApp: OverlayApps = {
+                                            const newApp: OverlayApp = {
                                                 id: uuidv4(),
                                                 App,
                                                 pos: { x: 0, y: 0 },
@@ -2003,7 +2392,7 @@ export default function ContainerOverlayApp(
                                                 html: !isTodo ? finalContent : undefined,
                                                 todo: isTodo ? finalContent : undefined,
                                             };
-                                            setAppsState((prev: OverlayApps[]) => [...prev, newApp]);
+                                            setAppsState((prev: OverlayApp[]) => [...prev, newApp]);
                                         }
                                         closeDialog();
                                     }}
@@ -2015,31 +2404,20 @@ export default function ContainerOverlayApp(
                     </div>
                 </DialogContent>
             </DialogUI>}
-            {isEditing && <DialogUI open={addBoxOpen} onOpenChange={(open) => { if (!open) { setAddBoxOpen(false); setEditingBoxId(null); } }}>
+            {isEditing && <DialogUI open={addBrowserOpen} onOpenChange={(open) => { if (!open) { setAddBrowserOpen(false); setEditingBrowserId(null); } }}>
                 <DialogContent className="max-w-sm flex flex-col border-accent/20 bg-card p-0 overflow-hidden shadow-2xl">
                     <DialogHeader className="px-6 pt-5 pb-3 border-b border-[hsl(var(--chat-border))]">
-                        <DialogTitle className="text-base font-semibold tracking-tight">{editingBoxId ? 'Edit Box' : 'Add Box'}</DialogTitle>
+                        <DialogTitle className="text-base font-semibold tracking-tight">{editingBrowserId ? 'Edit Browser' : 'Add Browser'}</DialogTitle>
                     </DialogHeader>
                     <div className="flex flex-col gap-4 p-6">
-                        {/* Preview */}
-                        <div className="flex items-center justify-center border border-dashed border-zinc-700 rounded-lg bg-zinc-950/50 p-4" style={{ minHeight: 80 }}>
-                            <div style={{
-                                width: Math.min(Math.max(Number(boxWidth) || 200, 20), 260),
-                                height: Math.min(Math.max(Number(boxHeight) || 200, 20), 80),
-                                backgroundColor: boxColor,
-                                opacity: Math.min(Math.max(Number(boxOpacity) || 1, 0), 1),
-                                borderRadius: 4,
-                                transition: 'all 0.15s'
-                            }} />
-                        </div>
                         <div className="grid grid-cols-2 gap-3">
                             <div className="flex flex-col gap-1">
                                 <label className="text-xs text-muted-foreground">Width (px)</label>
                                 <input
                                     type="number" min={1}
-                                    value={boxWidth}
-                                    onChange={e => setBoxWidth(e.target.value)}
-                                    placeholder="200"
+                                    value={browserWidth}
+                                    onChange={e => setBrowserWidth(e.target.value)}
+                                    placeholder="500"
                                     className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
                                 />
                             </div>
@@ -2047,77 +2425,142 @@ export default function ContainerOverlayApp(
                                 <label className="text-xs text-muted-foreground">Height (px)</label>
                                 <input
                                     type="number" min={1}
-                                    value={boxHeight}
-                                    onChange={e => setBoxHeight(e.target.value)}
-                                    placeholder="200"
+                                    value={browserHeight}
+                                    onChange={e => setBrowserHeight(e.target.value)}
+                                    placeholder="500"
                                     className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
                                 />
                             </div>
                         </div>
-                        <div className="grid grid-cols-2 gap-3">
-                            <div className="flex flex-col gap-1">
-                                <label className="text-xs text-muted-foreground">Color</label>
+
+                        {/* URL */}
+                        <div className="flex flex-col gap-1">
+                            <label className="text-xs text-muted-foreground">URL</label>
+                            <input
+                                type="url"
+                                value={browserUrl}
+                                onChange={e => setBrowserUrl(e.target.value)}
+                                placeholder="https://example.com"
+                                className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 font-mono"
+                            />
+                        </div>
+
+                        {/* Custom CSS */}
+                        <div className="flex flex-col gap-1">
+                            <label className="text-xs text-muted-foreground">Custom CSS</label>
+                            <textarea
+                                value={browserCss}
+                                onChange={e => setBrowserCss(e.target.value)}
+                                placeholder={`body { background: transparent; }\n* { font-family: sans-serif; }`}
+                                rows={5}
+                                className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 font-mono resize-y"
+                                style={{ minHeight: 90 }}
+                            />
+                        </div>
+
+                        <div className="flex flex-col gap-2.5 pt-2 border-t border-[hsl(var(--chat-border))]">
+                            <div
+                                onPointerDown={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setBrowserContentProtection(!browserContentProtection);
+                                }}
+                                className="flex items-center justify-between cursor-pointer select-none"
+                            >
                                 <div className="flex items-center gap-2">
-                                    <input
-                                        type="color"
-                                        value={boxColor}
-                                        onChange={e => setBoxColor(e.target.value)}
-                                        className="w-8 h-8 rounded cursor-pointer border border-[hsl(var(--chat-border))] bg-transparent p-0.5"
-                                    />
-                                    <input
-                                        type="text"
-                                        value={boxColor}
-                                        onChange={e => setBoxColor(e.target.value)}
-                                        className="flex-1 rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
-                                    />
+                                    <div className={clsx(
+                                        "w-4 h-4 rounded border flex items-center justify-center transition-colors",
+                                        browserContentProtection ? "bg-primary border-primary text-primary-foreground" : "border-[hsl(var(--chat-border))] bg-background"
+                                    )}>
+                                        {browserContentProtection && <Check className="w-3 h-3 stroke-[3]" />}
+                                    </div>
+                                    <span className="text-xs text-muted-foreground">Content Protection</span>
+                                </div>
+                                <div className="relative group flex items-center">
+                                    <Info className="w-3.5 h-3.5 text-muted-foreground/60 hover:text-muted-foreground transition-colors cursor-help" />
+                                    <div className="absolute right-0 bottom-full mb-1.5 hidden group-hover:block w-52 bg-zinc-900 border border-zinc-800 text-[11px] leading-relaxed text-zinc-300 p-2 rounded shadow-xl z-50 pointer-events-none font-sans">
+                                        Prevents screen sharing, screenshots, and recording software from capturing this window to protect your privacy.
+                                    </div>
                                 </div>
                             </div>
-                            <div className="flex flex-col gap-1">
-                                <label className="text-xs text-muted-foreground">Opacity (0–1)</label>
-                                <input
-                                    type="number" min={0} max={1} step={0.05}
-                                    value={boxOpacity}
-                                    onChange={e => setBoxOpacity(e.target.value)}
-                                    placeholder="1"
-                                    className="rounded-md border border-[hsl(var(--chat-border))] bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
-                                />
+                            <div
+                                onPointerDown={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setBrowserInvisible(!browserInvisible);
+                                }}
+                                className="flex items-center justify-between cursor-pointer select-none"
+                            >
+                                <div className="flex items-center gap-2">
+                                    <div className={clsx(
+                                        "w-4 h-4 rounded border flex items-center justify-center transition-colors",
+                                        browserInvisible ? "bg-primary border-primary text-primary-foreground" : "border-[hsl(var(--chat-border))] bg-background"
+                                    )}>
+                                        {browserInvisible && <Check className="w-3 h-3 stroke-[3]" />}
+                                    </div>
+                                    <span className="text-xs text-muted-foreground">Invisible</span>
+                                </div>
+                                <div className="relative group flex items-center">
+                                    <Info className="w-3.5 h-3.5 text-muted-foreground/60 hover:text-muted-foreground transition-colors cursor-help" />
+                                    <div className="absolute right-0 bottom-full mb-1.5 hidden group-hover:block w-52 bg-zinc-900 border border-zinc-800 text-[11px] leading-relaxed text-zinc-300 p-2 rounded shadow-xl z-50 pointer-events-none font-sans">
+                                        Hides this window completely when you are done editing so it stays out of your way.
+                                    </div>
+                                </div>
                             </div>
                         </div>
+
                         <div className="flex items-center justify-end gap-2 pt-1">
-                            <Button variant="secondary" className="text-sm" onClick={() => { setAddBoxOpen(false); setEditingBoxId(null); }}>Cancel</Button>
+                            <Button variant="secondary" className="text-sm" onClick={() => { setAddBrowserOpen(false); setEditingBrowserId(null); }}>Cancel</Button>
                             <Button className="text-sm" onClick={() => {
-                                const w = Math.max(Number(boxWidth) || 200, 1);
-                                const h = Math.max(Number(boxHeight) || 200, 1);
-                                const c = boxColor || '#3b82f6';
-                                const o = Math.min(Math.max(Number(boxOpacity) ?? 1, 0), 1);
-                                if (editingBoxId) {
-                                    setAppsState((prev: OverlayApps[]) =>
-                                        prev.map(a => a.id === editingBoxId ? {
+                                const w = Math.max(Number(browserWidth) || 500, 1);
+                                const h = Math.max(Number(browserHeight) || 500, 1);
+                                const o = Math.min(Math.max(Number(browserOpacity) ?? 1, 0), 1);
+                                const u = browserUrl.trim();
+                                const c = browserCss.trim();
+                                if (editingBrowserId) {
+                                    setAppsState((prev: OverlayApp[]) =>
+                                        prev.map(a => a.id === editingBrowserId ? {
                                             ...a,
-                                            App: createBoxApp(w, h, c, o),
-                                            box: { width: w, height: h, color: c, opacity: o },
+                                            App: createBrowserApp(w, h, o, contentProtectedWindowRef, browserWindowRef, u, c, browserInvisible, browserContentProtection),
+                                            browser: {
+                                                width: w,
+                                                height: h,
+                                                opacity: o,
+                                                contentProtection: browserContentProtection,
+                                                invisible: browserInvisible,
+                                                url: u,
+                                                css: c,
+                                            },
                                         } : a)
                                     );
-                                    setEditingBoxId(null);
+                                    setEditingBrowserId(null);
                                 } else {
-                                    const newApp: OverlayApps = {
+                                    const newApp: OverlayApp = {
                                         id: uuidv4(),
-                                        App: createBoxApp(w, h, c, o),
+                                        App: createBrowserApp(w, h, o, contentProtectedWindowRef, browserWindowRef, u, c, browserInvisible, browserContentProtection),
                                         pos: { x: 0, y: 0 },
                                         rotation: 0,
                                         scale: 1,
-                                        box: { width: w, height: h, color: c, opacity: o },
+                                        browser: {
+                                            width: w,
+                                            height: h,
+                                            opacity: o,
+                                            contentProtection: browserContentProtection,
+                                            invisible: browserInvisible,
+                                            url: u,
+                                            css: c,
+                                        },
                                     };
-                                    setAppsState((prev: OverlayApps[]) => [...prev, newApp]);
+                                    setAppsState((prev: OverlayApp[]) => [...prev, newApp]);
                                 }
-                                setAddBoxOpen(false);
-                            }}>{editingBoxId ? 'Save Changes' : 'Add Box'}</Button>
+                                setAddBrowserOpen(false);
+                            }}>{editingBrowserId ? 'Save Changes' : 'Add Browser'}</Button>
                         </div>
                     </div>
                 </DialogContent>
             </DialogUI>}
 
-            <TaskBarAgent />
+
         </div>
     )
 }

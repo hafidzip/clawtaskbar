@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useContext } from 'react';
+import { OverlayAppIdContext } from './utils';
+import { useDatabaseImpl } from './components/useDatabase';
 
 // ── Icon helpers ─────────────────────────────────────────────────────────────
 function PlayIcon() {
@@ -44,12 +46,41 @@ function formatMs(ms: number): { main: string; centis: string } {
 // ─────────────────────────────────────────────────────────────────────────────
 // StopwatchApp
 // ─────────────────────────────────────────────────────────────────────────────
+interface SW {
+    baseElapsed: number;  // ms elapsed before last start
+    startedAt: number | null; // wall-clock time of last start, null if paused
+}
+
 export default function StopwatchApp() {
     const [elapsed, setElapsed] = useState(0);       // total ms elapsed
     const [running, setRunning] = useState(false);
-
+    const id = useContext(OverlayAppIdContext);
     const startTimeRef = useRef<number | null>(null); // when the last "start" was pressed
     const baseElapsedRef = useRef(0);                  // elapsed before last start
+
+    const defaultSW: SW = { baseElapsed: 0, startedAt: null };
+    const [swState, setSwState, { ready }] = useDatabaseImpl<SW>(`stopwatch-state-${id}`, {
+        initialValue: defaultSW
+    });
+
+    // Load persisted state once database is ready
+    useEffect(() => {
+        if (!ready || !swState) return;
+        const { baseElapsed, startedAt } = swState;
+        baseElapsedRef.current = baseElapsed ?? 0;
+        if (startedAt) {
+            // Was running — compute current elapsed from wall clock
+            startTimeRef.current = startedAt;
+            const currentElapsed = baseElapsed + (Date.now() - startedAt);
+            setElapsed(currentElapsed);
+            setRunning(true);
+        } else {
+            startTimeRef.current = null;
+            setElapsed(baseElapsed ?? 0);
+            setRunning(false);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ready]);
 
     // ── Tick ─────────────────────────────────────────────────────────────────
     useEffect(() => {
@@ -67,19 +98,23 @@ export default function StopwatchApp() {
             baseElapsedRef.current = elapsed;
             startTimeRef.current = null;
             setRunning(false);
+            setSwState({ baseElapsed: elapsed, startedAt: null });
         } else {
             // Start
-            startTimeRef.current = Date.now();
+            const now = Date.now();
+            startTimeRef.current = now;
             setRunning(true);
+            setSwState({ baseElapsed: baseElapsedRef.current, startedAt: now });
         }
-    }, [running, elapsed]);
+    }, [running, elapsed, setSwState]);
 
     const reset = useCallback(() => {
         setRunning(false);
         setElapsed(0);
         baseElapsedRef.current = 0;
         startTimeRef.current = null;
-    }, []);
+        setSwState({ baseElapsed: 0, startedAt: null });
+    }, [setSwState]);
 
     // ── Render ────────────────────────────────────────────────────────────────
     const { main, centis } = formatMs(elapsed);

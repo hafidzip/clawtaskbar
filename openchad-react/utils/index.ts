@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { Webview } from "@tauri-apps/api/webview";
 import { AsyncLock, setGlobal } from "openchad-react";
 import { Window as TauriWindow } from "@tauri-apps/api/window";
+import { createContext } from "react";
+import { RefObject } from "react";
 export * from "../utils/utils"
 
 export { default as uuidv4 } from "../utils/uuid"
@@ -17,6 +19,8 @@ export interface CreateWebviewOptions {
     userAgent?: string;
 }
 
+export const OverlayAppIdContext = createContext('');
+
 /**
  * Drop-in replacement for `new Webview(win, label, opts)`.
  * Automatically assigns a persistent data directory based on the label.
@@ -25,7 +29,7 @@ export async function createWebview(
     label: string,
     mainWindow: TauriWindow,
     main: Webview,
-    empty: Webview,
+    empty: Webview | null,
     options: CreateWebviewOptions = {}
 ): Promise<Webview | undefined> {
     await AsyncLock.acquire();
@@ -51,12 +55,13 @@ export async function createWebview(
 
             if (w) {
                 const webview = w;
-                await empty.reparent(mainWindow)
-                console.warn("reparent: empty");
-                await sleep(50)
-                window.dispatchEvent(new CustomEvent('refresh-webview-order'))
-                await sleep(50);
-                await main.reparent(mainWindow)
+                // if (empty) {
+                //     await empty.reparent(mainWindow)
+                //     await sleep(50)
+                // }
+                // window.dispatchEvent(new CustomEvent('refresh-webview-order'))
+                // await sleep(50);
+                // await main.reparent(mainWindow)
 
 
                 if (url === "about:blank") {

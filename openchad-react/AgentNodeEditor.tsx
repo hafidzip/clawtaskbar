@@ -1716,7 +1716,7 @@ const parseFields = (content: string) => {
   return [];
 }
 
-export function AgentNodeEditor({ pyInvoke, useActiveTabId, useTabDatabase, useWorkspace, useTab, tabId, appId }: AppInfo) {
+export function AgentNodeEditor({ pyInvoke, useActiveTabId, useTabDatabase, useWorkspace, useTab, tabId, appId }: Pick<AppInfo, 'pyInvoke' | 'useActiveTabId' | 'useTabDatabase' | 'useWorkspace' | 'useTab' | 'tabId' | 'appId'>) {
   const { childrenProps } = useTab() ?? {};
   const initialName = childrenProps?.[appId]?.data?.name || "CEO";
   const snaptheme = useTheme()
@@ -2731,9 +2731,10 @@ export function AgentNodeEditor({ pyInvoke, useActiveTabId, useTabDatabase, useW
 
       // ── Horizontal stub to sibling placeholder ────────────────────────────
       // Fixed: Draw the line from the last child's right edge to the sibling placeholder
-      if (parentAgent.children.length > 0) {
+      const agentChildren = parentAgent.children ?? []
+      if (agentChildren.length > 0) {
         const sibPos = agentPositions[`placeholder-sibling-${parentId}`]
-        const lastChildId = String(parentAgent.children[parentAgent.children.length - 1])
+        const lastChildId = String(agentChildren[agentChildren.length - 1])
         const lastChildPos = agentPositions[lastChildId]
 
         if (sibPos && lastChildPos) {
@@ -2748,9 +2749,9 @@ export function AgentNodeEditor({ pyInvoke, useActiveTabId, useTabDatabase, useW
       // ── Vertical tree connectors (trunk + bus + branches) ─────────────────
       // Sibling placeholder is intentionally excluded — only real children
       // and the child-placeholder (for leaf nodes) participate in the layout.
-      const virtualChildren = parentAgent.children.length === 0
+      const virtualChildren = agentChildren.length === 0
         ? [`placeholder-child-${parentId}`]
-        : parentAgent.children.map(String)
+        : agentChildren.map(String)
 
       const childPosArr: { id: string; x: number; y: number }[] = []
       for (const cid of virtualChildren) {
@@ -2885,7 +2886,7 @@ export function AgentNodeEditor({ pyInvoke, useActiveTabId, useTabDatabase, useW
       <div
         ref={containerRef}
         id="canvas-container"
-        className="flex-1 h-full relative overflow-hidden cursor-grab active:cursor-grabbing"
+        className="flex-1 h-full relative border overflow-hidden cursor-grab active:cursor-grabbing"
         style={{ background: themeStyles.canvasBg }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -3109,8 +3110,7 @@ export function AgentNodeEditor({ pyInvoke, useActiveTabId, useTabDatabase, useW
       {/*  Editor Sidebar Panel  */}
       <div
         id="editor-sidebar"
-        className="w-80 h-full flex flex-col justify-between shadow-xl overflow-y-auto"
-        style={{ background: themeStyles.cardBg, borderLeft: `1px solid ${themeStyles.border}` }}
+        className="w-80 h-full flex flex-col justify-between shadow-xl border-t border-r border-b overflow-y-auto"
       >
         <div className="flex flex-col gap-6 p-5">
 

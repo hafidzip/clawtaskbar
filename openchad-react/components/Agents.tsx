@@ -4,7 +4,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ScrollArea } from "./ui/scroll-area";
 import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 import { usePython } from "./usePython";
-import { formatTaskTime, LucideIcons, addTab, TabInfo, deleteTabWithGroupSelection } from "../utils/state";
+import { formatTaskTime, LucideIcons, TabInfo, deleteTabWithGroupSelection } from "../utils/state";
 import { Spinner } from "./ui/spinner";
 import clsx from "clsx";
 import { useGlobal } from "./useGlobal";
@@ -99,15 +99,17 @@ const TabRow = memo((
 
 
 export default function Agents({
-    workspace, isOpen, setOpen, query
+    workspace, isOpen, setOpen, query, openInTab
 }: {
     workspace?: string | null;
     isOpen: boolean;
     setOpen: (open: boolean) => void;
     query: string;
+    openInTab?: boolean;
 }) {
     const { pyInvoke } = usePython();
     const [tabs, setTabs] = useState<any[]>([]);
+    const [, setAgentId] = useGlobal<string | null>('agentId', { initialValue: null });
     const [loading, setLoading] = useState(false);
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [isAdding, setIsAdding] = useState(false);
@@ -242,22 +244,12 @@ export default function Agents({
     const openTab = (id: string) => {
         const tab = tabsRef.current.find((t: any) => t.id === id);
         if (tab) {
-            setShowDialog(false)
-            setTaskDialog(false)
-            addTab({
-                uuid: id,
-                title: tab.name,
-                iconOverride: tab.icon || "Drama",
-                layout: "single",
-                childrenProps: {
-                    [id]: {
-                        icon: tab.icon || "Drama",
-                        title: tab.name,
-                        appname: "agent",
-                        data: {}
-                    }
-                }
-            });
+            if (openInTab) {
+                setShowDialog(false)
+                setTaskDialog(false)
+            } else {
+                setAgentId(tab.id)
+            }
         }
     };
     const handleOpenId = useCallback((id: string) => {
@@ -271,7 +263,6 @@ export default function Agents({
     const isEmpty = tabs.length === 0;
     const [, setShowDialog] = useGlobal('showAgentsDialog', { initialValue: false })
     const [, setTaskDialog] = useGlobal('overlay-create-task', { initialValue: false })
-    const { SetActive } = useSnapshot(TabInfo);
 
     const resetAddForm = useCallback(() => {
         setIsAdding(false);
@@ -305,23 +296,7 @@ export default function Agents({
             });
             setShowDialog(false)
             setTaskDialog(false)
-            addTab({
-                uuid: id,
-                title: name,
-                iconOverride: "Drama",
-                layout: "single",
-                childrenProps: {
-                    [id]: {
-                        icon: "Drama",
-                        title: name,
-                        appname: "agent",
-                        data: {
-                            name: name
-                        }
-                    }
-                }
-            });
-            SetActive(id);
+            setAgentId(id)
         })()
 
         resetAddForm();

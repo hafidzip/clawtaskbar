@@ -76,7 +76,6 @@ interface Props {
     containerWidth: number;
     layerHandle:    AgentLayerHandle;
     streamingSet:   ReadonlySet<string>;
-    onAgentClick:   (idx: number) => void;
 }
 
 // ─── Asset loading ────────────────────────────────────────────────────────────
@@ -193,9 +192,14 @@ export function AgentPixiLayer({
     containerWidth,
     layerHandle,
     streamingSet,
-    onAgentClick,
 }: Props) {
     const { app } = useApplication();
+
+    // Keep a ref to streamingSet so the spawn effect can read the latest
+    // value without adding it as a reactive dependency (which would cause
+    // unnecessary full-respawns whenever streaming state changes).
+    const streamingSetRef = useRef<ReadonlySet<string>>(streamingSet);
+    streamingSetRef.current = streamingSet;
 
     // Loaded textures (triggers particle spawn when set)
     const [textures, setTextures] = useState<Textures | null>(null);
@@ -224,6 +228,8 @@ export function AgentPixiLayer({
     const doneStateTimeoutsRef = useRef<Record<number, ReturnType<typeof setTimeout> | null>>({});
     // Damage number text pool
     const dmgPoolRef      = useRef<Text[]>([]);
+    // Active damage text elements currently animating on screen
+    const activeDmgTextsRef = useRef<Text[]>([]);
     // Background layer container for glows (rendered behind pc)
     const bgcRef          = useRef<PixiContainer | null>(null);
     // Active done glows indexed by entity ID
@@ -260,19 +266,6 @@ export function AgentPixiLayer({
         app.stage.eventMode = 'static';
         // Use a fixed rectangle instead of app.screen (may be undefined before renderer is ready)
         app.stage.hitArea   = new Rectangle(0, 0, containerWidth, 48);
-        const onPointerDown = (e: any) => {
-            if (e.button !== 0) return;
-            const eids = eidsRef.current;
-            let closestIdx = -1;
-            let closestDist = 30; // px threshold
-            for (let i = 0; i < eids.length; i++) {
-                const eid = eids[i];
-                const dist = Math.abs(Position.x[eid] - e.globalX);
-                if (dist < closestDist) { closestDist = dist; closestIdx = i; }
-            }
-            if (closestIdx !== -1) onAgentClick(closestIdx);
-        };
-        app.stage.on('pointerdown', onPointerDown);
 
         buildTextureAtlas().then(tex => {
             console.log('[TaskBarAgent] Textures loaded successfully:', tex);
@@ -283,7 +276,6 @@ export function AgentPixiLayer({
         });
 
         return () => {
-            app.stage.off('pointerdown', onPointerDown);
             app.stage.removeChild(pc);
             app.stage.removeChild(oc);
             if (bgcRef.current) {
@@ -315,6 +307,14 @@ export function AgentPixiLayer({
             });
             doneParticlesRef.current = [];
 
+            // Clear all active damage text elements
+            activeDmgTextsRef.current.forEach(txt => {
+                if (!txt.destroyed) {
+                    txt.destroy();
+                }
+            });
+            activeDmgTextsRef.current = [];
+
             // Clear all done glows
             Object.values(doneGlowsRef.current).forEach(glow => {
                 if (glow && !glow.destroyed) {
@@ -335,48 +335,30 @@ export function AgentPixiLayer({
         app.stage.hitArea = new Rectangle(0, 0, containerWidth, 48);
     }, [app, containerWidth]);
 
-    // ── Sync streaming set → ECS IsStreaming tag ──────────────────────────────
-    useEffect(() => {
-        const eids = eidsRef.current;
-        for (let i = 0; i < eids.length; i++) {
-            const eid = eids[i];
-            const id  = agents[i]?.id ?? '';
-            const shouldStream = !!id && streamingSet.has(id);
-            const isStream     = hasComponent(world, eid, IsStreaming);
-            if (shouldStream && !isStream) {
-                addComponent(world, eid, IsStreaming);
-                AgentAnim.state[eid] = 1;
-
-                // Clear any pending done timeouts
-                const doneTimeout = doneStateTimeoutsRef.current[eid];
-                if (doneTimeout) {
-                    clearTimeout(doneTimeout);
-                    doneStateTimeoutsRef.current[eid] = null;
-                }
-            } else if (!shouldStream && isStream) {
-                removeComponent(world, eid, IsStreaming);
-                AgentAnim.state[eid] = 2; // Transition to done state
-                triggerDoneEffect(eid);
-
-                const doneTimeout = doneStateTimeoutsRef.current[eid];
-                if (doneTimeout) clearTimeout(doneTimeout);
-
-                doneStateTimeoutsRef.current[eid] = setTimeout(() => {
-                    doneStateTimeoutsRef.current[eid] = null;
-                    if (AgentAnim.state[eid] === 2) {
-                        AgentAnim.state[eid] = 0; // Return to walk
-                    }
-                }, 4000);
-            }
-        }
-    }, [streamingSet, agents]);
-
     // ── Spawn / replace particles when agents or textures change ─────────────
     useEffect(() => {
         if (!textures) return;
         const pc  = pcRef.current;
         const oc  = ocRef.current;
         if (!pc || !oc) return;
+
+        // Immediately destroy all done celebration particles
+        doneParticlesRef.current.forEach(p => {
+            if (!p.graphics.destroyed) {
+                oc.removeChild(p.graphics);
+                p.graphics.destroy();
+            }
+        });
+        doneParticlesRef.current = [];
+
+        // Immediately destroy all active damage text elements
+        activeDmgTextsRef.current.forEach(txt => {
+            if (!txt.destroyed) {
+                oc.removeChild(txt);
+                txt.destroy();
+            }
+        });
+        activeDmgTextsRef.current = [];
 
         // Reset the world to reclaim entity IDs and start from 0
         resetWorld(world);
@@ -457,6 +439,23 @@ export function AgentPixiLayer({
 
         eidsRef.current = newEids;
 
+        // ── Immediate streaming sync for newly spawned entities ───────────────
+        // The standalone streaming sync effect is declared AFTER this effect so
+        // it will run after us when agents changes. But if streamingSet didn't
+        // change reference, that effect won't re-fire. We therefore apply the
+        // current streaming state here synchronously, immediately after spawn,
+        // so no entity starts in the wrong walk/attack state.
+        const currentStreamingSet = streamingSetRef.current;
+        for (let i = 0; i < agents.length; i++) {
+            const eid = newEids[i];
+            const id  = agents[i]?.id ?? '';
+            if (!!id && currentStreamingSet.has(id)) {
+                addComponent(world, eid, IsStreaming);
+                AgentAnim.state[eid] = 1; // attack state
+            }
+            // Walk state (0) is already the default from spawnAgent.
+        }
+
         // Resize shared output arrays
         layerHandle.positionsRef.current   = new Float32Array(agents.length);
         layerHandle.attackStateRef.current = new Uint8Array(agents.length);
@@ -465,9 +464,47 @@ export function AgentPixiLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [agents, containerWidth, textures]);
 
+    // ── Sync streaming set → ECS IsStreaming tag ──────────────────────────────
+    // Declared AFTER the spawn effect so React fires it second whenever both
+    // agents and streamingSet change in the same commit — ensuring eidsRef
+    // already holds the freshly spawned entity IDs.
+    // The spawn effect also does an inline sync (above) which covers the case
+    // where only agents change and streamingSet reference stays the same.
+    useEffect(() => {
+        const eids = eidsRef.current;
+        for (let i = 0; i < eids.length; i++) {
+            const eid = eids[i];
+            const id  = agents[i]?.id ?? '';
+            const shouldStream = !!id && streamingSet.has(id);
+            const isStream     = hasComponent(world, eid, IsStreaming);
+            if (shouldStream && !isStream) {
+                addComponent(world, eid, IsStreaming);
+                AgentAnim.state[eid] = 1;
+
+                const doneTimeout = doneStateTimeoutsRef.current[eid];
+                if (doneTimeout) {
+                    clearTimeout(doneTimeout);
+                    doneStateTimeoutsRef.current[eid] = null;
+                }
+            } else if (!shouldStream && isStream) {
+                removeComponent(world, eid, IsStreaming);
+                AgentAnim.state[eid] = 2;
+                triggerDoneEffect(eid);
+
+                const doneTimeout = doneStateTimeoutsRef.current[eid];
+                if (doneTimeout) clearTimeout(doneTimeout);
+
+                doneStateTimeoutsRef.current[eid] = setTimeout(() => {
+                    doneStateTimeoutsRef.current[eid] = null;
+                    if (AgentAnim.state[eid] === 2) {
+                        AgentAnim.state[eid] = 0;
+                    }
+                }, 4000);
+            }
+        }
+    }, [streamingSet, agents]);
+
     // ── Done state helpers ────────────────────────────────────────────────────
-
-
 
     const triggerDoneEffect = (eid: number) => {
         const oc = ocRef.current;
@@ -625,6 +662,7 @@ export function AgentPixiLayer({
         txt.y     = 150;
         txt.alpha = 1;
         oc.addChild(txt);
+        activeDmgTextsRef.current.push(txt);
 
         const startY    = txt.y;
         const startTime = performance.now();
@@ -634,7 +672,14 @@ export function AgentPixiLayer({
             txt!.y     = startY - t * 42;
             txt!.alpha = 1 - t;
             if (t < 1) requestAnimationFrame(dmgAnim);
-            else { oc.removeChild(txt!); dmgPoolRef.current.push(txt!); }
+            else {
+                oc.removeChild(txt!);
+                dmgPoolRef.current.push(txt!);
+                const idx = activeDmgTextsRef.current.indexOf(txt!);
+                if (idx !== -1) {
+                    activeDmgTextsRef.current.splice(idx, 1);
+                }
+            }
         };
         requestAnimationFrame(dmgAnim);
     };

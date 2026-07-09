@@ -1,4 +1,7 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useContext } from 'react';
+import { Play, Pause, RotateCcw } from 'lucide-react';
+import { OverlayAppIdContext } from './utils';
+import { useDatabaseImpl } from './components/useDatabase';
 
 // ── SVG ring helper ──────────────────────────────────────────────────────────
 const RADIUS = 54;
@@ -25,33 +28,7 @@ function Ring({ progress, color }: { progress: number; color: string }) {
     );
 }
 
-// ── Play icon ────────────────────────────────────────────────────────────────
-function PlayIcon() {
-    return (
-        <svg width={20} height={20} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M8 5v14l11-7z" />
-        </svg>
-    );
-}
 
-// ── Pause icon ───────────────────────────────────────────────────────────────
-function PauseIcon() {
-    return (
-        <svg width={18} height={18} viewBox="0 0 24 24" fill="currentColor">
-            <path d="M6 19h4V5H6zm8-14v14h4V5z" />
-        </svg>
-    );
-}
-
-// ── Reset icon ───────────────────────────────────────────────────────────────
-function ResetIcon() {
-    return (
-        <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="1 4 1 10 7 10" />
-            <path d="M3.51 15a9 9 0 1 0 .49-4.96" />
-        </svg>
-    );
-}
 
 // ── Modes ────────────────────────────────────────────────────────────────────
 const MODES = {
@@ -69,21 +46,29 @@ interface LS {
     running: boolean;
     focusMins: number;
     breakMins: number;
+    lastUpdated?: number;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
 export default function TimerApp() {
     const [, forceRender] = useState(0);
     const tick = useCallback(() => forceRender(n => n + 1), []);
+    const id = useContext(OverlayAppIdContext);
 
-    const s = useRef<LS>({
+    const defaultLS: LS = {
         mode: 'focus',
         totalSecs: 25 * 60,
         remaining: 25 * 60,
         running: false,
         focusMins: 25,
         breakMins: 5,
+    };
+
+    const [timerState, setTimerState, { ready }] = useDatabaseImpl<LS>(`timer-state-${id}`, {
+        initialValue: defaultLS
     });
+
+    const s = useRef<LS>(defaultLS);
 
     // Interval ref
     const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -95,13 +80,17 @@ export default function TimerApp() {
                 s.current.running = false;
                 clearInterval(intervalRef.current!);
                 intervalRef.current = null;
+                s.current.lastUpdated = Date.now();
+                setTimerState({ ...s.current });
                 tick();
                 return;
             }
             s.current.remaining -= 1;
+            s.current.lastUpdated = Date.now();
+            setTimerState({ ...s.current });
             tick();
         }, 1000);
-    }, [tick]);
+    }, [tick, setTimerState]);
 
     const stopTick = useCallback(() => {
         if (intervalRef.current) {
@@ -109,6 +98,39 @@ export default function TimerApp() {
             intervalRef.current = null;
         }
     }, []);
+
+    // Load persisted state once database is ready
+    useEffect(() => {
+        if (!ready || !timerState) return;
+
+        let loadedRemaining = timerState.remaining ?? 25 * 60;
+        let loadedRunning = timerState.running ?? false;
+
+        // Subtract elapsed time if timer was running when app was closed
+        if (loadedRunning && timerState.lastUpdated) {
+            const elapsed = Math.floor((Date.now() - timerState.lastUpdated) / 1000);
+            loadedRemaining = Math.max(0, loadedRemaining - elapsed);
+            if (loadedRemaining <= 0) loadedRunning = false;
+        }
+
+        s.current = {
+            mode: timerState.mode || 'focus',
+            totalSecs: timerState.totalSecs ?? 25 * 60,
+            remaining: loadedRemaining,
+            running: loadedRunning,
+            focusMins: timerState.focusMins ?? 25,
+            breakMins: timerState.breakMins ?? 5,
+            lastUpdated: Date.now(),
+        };
+
+        if (s.current.running && s.current.remaining > 0) {
+            startTick();
+        } else {
+            stopTick();
+        }
+        tick();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ready]);
 
     useEffect(() => () => stopTick(), [stopTick]);
 
@@ -135,7 +157,9 @@ export default function TimerApp() {
     const togglePlay = () => {
         if (s.current.remaining <= 0) return;
         s.current.running = !s.current.running;
+        s.current.lastUpdated = Date.now();
         if (s.current.running) startTick(); else stopTick();
+        setTimerState({ ...s.current });
         tick();
     };
 
@@ -147,6 +171,8 @@ export default function TimerApp() {
         s.current.running = false;
         s.current.totalSecs = total;
         s.current.remaining = total;
+        s.current.lastUpdated = Date.now();
+        setTimerState({ ...s.current });
         tick();
     };
 
@@ -157,6 +183,8 @@ export default function TimerApp() {
         s.current.running = false;
         s.current.totalSecs = mins * 60;
         s.current.remaining = mins * 60;
+        s.current.lastUpdated = Date.now();
+        setTimerState({ ...s.current });
         tick();
     };
 
@@ -172,6 +200,8 @@ export default function TimerApp() {
             s.current.totalSecs = s.current.breakMins * 60;
             s.current.remaining = s.current.breakMins * 60;
         }
+        s.current.lastUpdated = Date.now();
+        setTimerState({ ...s.current });
         tick();
     };
 
@@ -217,6 +247,8 @@ export default function TimerApp() {
             s.current.breakMins = calculatedMins;
         }
 
+        s.current.lastUpdated = Date.now();
+        setTimerState({ ...s.current });
         setIsEditingTime(false);
         tick();
     };
@@ -291,7 +323,7 @@ export default function TimerApp() {
                     onMouseUp={e => (e.currentTarget.style.transform = 'scale(1)')}
                     onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
                 >
-                    {running ? <PauseIcon /> : <PlayIcon />}
+                    {running ? <Pause size={18} fill="currentColor" stroke="none" /> : <Play size={20} fill="currentColor" stroke="none" />}
                 </button>
             </div>
 
@@ -432,7 +464,7 @@ export default function TimerApp() {
                     }}
                     title="Reset"
                 >
-                    <ResetIcon />
+                    <RotateCcw size={14} />
                 </button>
 
                 {/* Mode tabs */}

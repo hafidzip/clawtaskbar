@@ -966,7 +966,7 @@ export default function Chat({ id, open }: { id: string, open: boolean }) {
                 <ModelSelection
                     model={model}
                     setModel={setModel}
-                    layout={"single"}
+                    layout={"leftToRight"}
                     selectionMode={selectionMode}
                     agent={selectedAgent}
                     setAgent={setSelectedAgent}

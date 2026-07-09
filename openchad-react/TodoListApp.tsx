@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { Check } from 'lucide-react';
+import { OverlayAppIdContext } from './utils';
+import { useDatabaseImpl } from './components/useDatabase';
 
 interface TodoItem {
     id: string;
@@ -64,14 +66,34 @@ function serializeMarkdown(title: string, items: TodoItem[]): string {
 export function createTodoListApp(content: any): React.ComponentType<any> {
     const TodoListApp = React.memo(({ data, onUpdateData }: { data?: any; onUpdateData?: (d: any) => void }) => {
         const initialMd = data || (typeof content === 'string' ? content : (content ? String(content) : ''));
-        
+        const appId = useContext(OverlayAppIdContext);
+
         // Internal state of parsed title and items
         const [state, setState] = useState(() => parseMarkdown(initialMd));
+
+        // Persist completion states: Record<itemText, boolean>
+        const [completionMap, setCompletionMap, { ready }] = useDatabaseImpl<Record<string, boolean>>(
+            `todo-completion-${appId}`,
+            { initialValue: {} }
+        );
 
         // Sync local state when external data/content changes (e.g. from editor)
         useEffect(() => {
             setState(parseMarkdown(initialMd));
         }, [initialMd]);
+
+        // Restore saved completion states once DB is ready
+        useEffect(() => {
+            if (!ready || !completionMap || Object.keys(completionMap).length === 0) return;
+            setState(prev => ({
+                ...prev,
+                items: prev.items.map(item => ({
+                    ...item,
+                    completed: completionMap[item.text] ?? item.completed,
+                }))
+            }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, [ready]);
 
         const toggleItem = (itemId: string) => {
             const updatedItems = state.items.map(item => {
@@ -82,6 +104,11 @@ export function createTodoListApp(content: any): React.ComponentType<any> {
             });
             const newState = { ...state, items: updatedItems };
             setState(newState);
+
+            // Persist completion map keyed by item text (stable across data reloads)
+            const newMap: Record<string, boolean> = {};
+            updatedItems.forEach(item => { newMap[item.text] = item.completed; });
+            setCompletionMap(newMap);
 
             if (onUpdateData) {
                 const serialized = serializeMarkdown(newState.title, newState.items);
@@ -116,7 +143,6 @@ export function createTodoListApp(content: any): React.ComponentType<any> {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(16, 185, 129, 0.03))', // emerald gradient hint
                     }}
                     data-tauri-cursor-region="true"
                 >

@@ -6,7 +6,6 @@ import { MessageParser } from "../utils/message-parser";
 import { ChevronRight, Lightbulb, Plug, Copy, Check, Code, FileText } from "lucide-react";
 import clsx from "clsx";
 import { useGlobal } from "./useGlobal";
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Spinner } from "./ui";
 
 

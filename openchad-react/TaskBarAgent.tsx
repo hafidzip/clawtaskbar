@@ -417,7 +417,7 @@ const AgentBubble = memo(function AgentBubble({
                     </div>
                 ) : isExpanded ? (
                     <div
-                        className="z-50 min-w-[200px] max-w-[280px] rounded-2xl p-3 border-amber-500/30 bg-gradient-to-br from-zinc-900/98 to-black/98 shadow-[0_10px_30px_rgba(0,0,0,0.6),0_0_20px_rgba(245,158,11,0.08)] absolute left-5 bottom-[50px] text-zinc-100 border backdrop-blur-md flex items-start gap-1.5 whitespace-normal transition-all duration-300 ease-out"
+                        className="z-50 min-w-[200px] max-w-[280px] rounded-2xl pt-3 pb-3 pl-3 pr-7 border-amber-500/30 bg-gradient-to-br from-zinc-900/98 to-black/98 shadow-[0_10px_30px_rgba(0,0,0,0.6),0_0_20px_rgba(245,158,11,0.08)] absolute left-5 bottom-[50px] text-zinc-100 border backdrop-blur-md flex items-start gap-1.5 whitespace-normal transition-all duration-300 ease-out"
                         style={{ transform: 'translateX(-50%)' }}
                         data-tauri-cursor-region="true"
                     >
@@ -440,7 +440,7 @@ const AgentBubble = memo(function AgentBubble({
                                     setIsExpanded(false);
                                     releaseBubbleSlot(agentIdx);
                                 }}
-                                className="shrink-0 -mt-0.5 p-0.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer self-start"
+                                className="absolute top-2 right-2 p-0.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
                                 style={{ lineHeight: 0 }}
                                 data-tauri-cursor-region="true"
                             >
@@ -451,7 +451,7 @@ const AgentBubble = memo(function AgentBubble({
                     </div>
                 ) : (
                     <div
-                        className="z-40 absolute left-5 bottom-[50px] bg-zinc-950/95 dark:bg-black/95 text-zinc-100 border border-zinc-800/80 px-3 py-1.5 rounded-xl shadow-2xl text-[10px] font-medium backdrop-blur-md flex items-center gap-1.5 min-w-[150px] whitespace-nowrap"
+                        className="z-40 absolute left-5 bottom-[50px] bg-zinc-950/95 dark:bg-black/95 text-zinc-100 border border-zinc-800/80 pl-3 pr-7 py-1.5 rounded-xl shadow-2xl text-[10px] font-medium backdrop-blur-md flex items-center gap-1.5 min-w-[150px] whitespace-nowrap"
                         style={{ transform: 'translateX(-50%)', cursor: 'pointer' }}
                         onPointerDown={e => e.stopPropagation()}
                         onClick={e => { e.stopPropagation(); setIsExpanded(true); }}
@@ -471,7 +471,7 @@ const AgentBubble = memo(function AgentBubble({
                                     setIsExpanded(false);
                                     releaseBubbleSlot(agentIdx);
                                 }}
-                                className="shrink-0 ml-0.5 p-0.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors cursor-pointer"
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-zinc-500 hover:text-zinc-100 hover:bg-zinc-700/60 transition-colors cursor-pointer"
                                 style={{ lineHeight: 0 }}
                                 data-tauri-cursor-region="true"
                             >
@@ -490,38 +490,52 @@ const AgentBubble = memo(function AgentBubble({
 
 function useAvailableTasks() {
     const { pyInvoke } = usePython();
+    const pyInvokeRef = useRef(pyInvoke);
+    pyInvokeRef.current = pyInvoke
     const workspace = 'global';
-    const { agents } = useAvailableAgents();
     const [tasks, setTasks] = useState<IAgent[]>([]);
-    const [isLoading, setLoading] = useState(true);
+    const [mounted, setMounted] = useState(false);
 
-    const fetchTasks = useCallback(async (cancelledRef?: { current: boolean }) => {
+    const fetchTasks = async () => {
         try {
-            const res: any = await pyInvoke('sqlite', {
+            const res: any = await pyInvokeRef.current('sqlite', {
                 db: workspace,
                 command: 'query',
                 sql: 'SELECT id, metadata FROM tasks ORDER BY rowid DESC',
                 params: [],
             });
-            if (cancelledRef?.current) return;
 
             const rows: any[] = res?.data ?? (Array.isArray(res) ? res : []);
             if (!Array.isArray(rows)) return;
 
+            const agentRes: any = await pyInvokeRef.current('sqlite', {
+                db: workspace,
+                command: 'query',
+                sql: 'SELECT id, metadata FROM agents ORDER BY rowid DESC',
+                params: [],
+            });
+
+            const agentRows: any[] = agentRes?.data ?? (Array.isArray(agentRes) ? agentRes : []);
+            if (!Array.isArray(agentRows)) return;
+            let agents: any[] = [];
+            agentRows.forEach((a: any) => {
+                const m = JSON.parse(a.metadata);
+                agents[a.id] = m;
+            });
+            console.warn("agentsObj", agents);
+
             const list: IAgent[] = rows.map((row: any) => {
                 try {
                     const m = JSON.parse(row.metadata);
+                    console.warn("metadata", m)
                     const agentId = m.agent || 'villager';
                     let agentName = 'ChadBot';
 
-                    if (CHARACTER_REGISTRY[agentId.toLowerCase()]) {
-                        agentName = CHARACTER_REGISTRY[agentId.toLowerCase()].name;
-                    } else {
-                        const found = agents.find((a: any) => a.id === agentId);
-                        agentName = found?.name
-                            || agentId.split('/').pop()?.split(':').shift()
-                            || agentId;
-                    }
+                    const found = agents[agentId];
+                    console.warn(found)
+                    agentName = found?.name
+                        || agentId.split('/').pop()?.split(':').shift()
+                        || agentId;
 
                     let queryText = 'Task';
                     let rawQuery = m.query || 'Task';
@@ -545,58 +559,80 @@ function useAvailableTasks() {
                     return { id: row.id, name: 'Task', icon: null, timestamp: 0, agent: 'villager', query: 'Task', rawQuery: 'Task' };
                 }
             });
-
-            if (!cancelledRef?.current) {
-                setTasks(prev => {
-                    if (
-                        prev.length === list.length &&
-                        prev.every((item, i) =>
-                            item.id === list[i].id &&
-                            item.name === list[i].name &&
-                            (item as any).agent === (list[i] as any).agent &&
-                            (item as any).query === (list[i] as any).query &&
-                            (item as any).rawQuery === (list[i] as any).rawQuery
-                        )
-                    ) return prev;
-                    return list;
-                });
-            }
+            setTasks(prev => {
+                if (
+                    prev.length === list.length &&
+                    prev.every((item, i) =>
+                        item.id === list[i].id &&
+                        item.name === list[i].name &&
+                        (item as any).agent === (list[i] as any).agent &&
+                        (item as any).query === (list[i] as any).query &&
+                        (item as any).rawQuery === (list[i] as any).rawQuery
+                    )
+                ) return prev;
+                return list;
+            });
         } catch (e) {
-            if (!cancelledRef?.current) console.error('Failed to load tasks:', e);
-        } finally {
-            if (!cancelledRef?.current) setLoading(false);
+            console.error('Failed to load tasks:', e);
         }
-    }, [pyInvoke, agents]);
+    }
+
 
     useEffect(() => {
         let active = true;
-        pyInvoke('db_subscribe', { db: workspace, table: 'tasks' })
-            .then(() => { if (active) fetchTasks(); })
+        pyInvokeRef.current('db_subscribe', { db: workspace, table: 'tasks' })
+            .then(() => { if (active) setTimeout(fetchTasks, 500); })
             .catch(() => { });
+
         return () => {
             active = false;
-            pyInvoke('db_unsubscribe', { db: workspace, table: 'tasks' }).catch(() => { });
+            pyInvokeRef.current('db_unsubscribe', { db: workspace, table: 'tasks' }).catch(() => { });
         };
-    }, [workspace, fetchTasks, pyInvoke]);
+    }, [mounted]);
 
-    usePythonEvent(`db_changed:${workspace}.tasks`, () => fetchTasks());
-    usePythonEvent('task_disabled', () => fetchTasks());
 
     useEffect(() => {
-        const t = setInterval(() => fetchTasks(), 3000);
-        return () => clearInterval(t);
-    }, [fetchTasks]);
+        setMounted(true);
+        window.addEventListener('agent-update', fetchTasks);
+        return () => {
+            setMounted(false);
+            window.removeEventListener('agent-update', fetchTasks);
+        };
+    }, [pyInvoke]);
 
-    return { tasks, isLoading };
+    usePythonEvent(`db_changed:${workspace}.tasks`, async () => await fetchTasks());
+    usePythonEvent('task_disabled', async () => await fetchTasks());
+
+
+    return { tasks };
 }
 
 // ─── Root component ───────────────────────────────────────────────────────────
 
 export default function TaskBarAgent() {
-    const { tasks } = useAvailableTasks();
     const containerRef = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(600);
-    const [, setChatId] = useGlobal<string | null>('chatId', { initialValue: null });
+
+    const [chatId] = useGlobal<string | null>('chatId', { initialValue: null });
+    const [agentId] = useGlobal<string | null>('agentId', { initialValue: null });
+    const [showAgentsDialog, setShowAgentsDialog] = useGlobal<boolean>('showAgentsDialog', { initialValue: false })
+    const showAgentsDialogRef = useRef(showAgentsDialog);
+    showAgentsDialogRef.current = showAgentsDialog;
+
+    const [showTaskDialog, setShowTaskDialog] = useGlobal('showTaskDialog', { initialValue: false })
+    const showTaskDialogRef = useRef(showTaskDialog);
+    showTaskDialogRef.current = showTaskDialog;
+
+    const [isCreateTask, setIsCreateTask] = useGlobal('overlay-create-task', { initialValue: false });
+    const isCreateTaskRef = useRef(isCreateTask);
+    isCreateTaskRef.current = isCreateTask;
+
+
+
+    const [_isEditing] = useGlobal('overlay-editing', { initialValue: false });
+    const { tasks } = useAvailableTasks();
+    const isEditing = _isEditing && (chatId === null || agentId === null) && (!isCreateTaskRef.current && !showAgentsDialogRef.current && !showTaskDialogRef.current);
+
 
     // Dragging logic for the agent floor
     const [position, setPosition] = useState({ x: 0, y: 0 });
@@ -630,9 +666,17 @@ export default function TaskBarAgent() {
         e.currentTarget.releasePointerCapture(e.pointerId);
     };
 
-    // Agent list: real tasks or 150 dummy patrollers for empty state
+    const [mounted, setMounted] = useState(false);
+    useEffect(() => {
+        setMounted(true);
+        return () => {
+            setMounted(false);
+        };
+    }, []);
+
+    // Agent list: dummy patrollers when editing, real tasks when not editing
     const activeAgents: AgentRecord[] = useMemo(() => {
-        if (!tasks || tasks.length === 0) {
+        if (isEditing) {
             return Array.from({ length: 25 }, (_, i) => ({
                 id: `dummy-${i + 1}`,
                 name: `Patrolling Agent ${i + 1}`,
@@ -641,7 +685,7 @@ export default function TaskBarAgent() {
             }));
         }
         return tasks as AgentRecord[];
-    }, [tasks]);
+    }, [tasks, isEditing, mounted]);
 
     // Streaming state — updated by per-agent StreamingWatcher nodes
     const [streamingMap, setStreamingMap] = useState<Map<string, boolean>>(() => new Map());
@@ -688,6 +732,24 @@ export default function TaskBarAgent() {
             Object.values(timeoutIds).forEach(clearTimeout);
         };
     }, [activeAgents]);
+
+    // When exiting editing mode, force a fresh streamingMap so streamingSet
+    // gets a new reference. This is necessary because AgentPixiLayer resets
+    // the ECS world and respawns all entities when activeAgents changes, but
+    // the streaming sync effect inside AgentPixiLayer only re-runs when
+    // streamingSet's reference changes — which won't happen if no streaming
+    // state actually changed during editing. Without this, newly spawned real
+    // agents never get their IsStreaming / AgentAnim.state synced.
+    const prevIsEditingRef = useRef(isEditing);
+    useEffect(() => {
+        const wasEditing = prevIsEditingRef.current;
+        prevIsEditingRef.current = isEditing;
+        if (wasEditing && !isEditing) {
+            // Force a new Map so streamingSet re-derives with a new reference,
+            // triggering the ECS sync after the new entities are spawned.
+            setStreamingMap(prev => new Map(prev));
+        }
+    }, [isEditing]);
 
     const layerHandle = useRef<AgentLayerHandle>({
         positionsRef: { current: new Float32Array(activeAgents.length) } as RefObject<Float32Array>,
@@ -770,14 +832,40 @@ export default function TaskBarAgent() {
         }
     }, [reconcileBubbleQueue]);
 
-    const [isEditing] = useGlobal('overlay-editing', { initialValue: false });
+
+    const [hide, setHide] = useState(false);
+
+    const agentIdRef = useRef<string | null>(agentId);
+    const chatIdRef = useRef<string | null>(chatId);
+    chatIdRef.current = chatId;
+    agentIdRef.current = agentId;
+
+    useEffect(() => {
+        if ((
+            chatId !== null   ||
+            agentId !== null  ||
+            isCreateTask      ||
+            showAgentsDialog  ||
+            showTaskDialog)) {
+            setHide(true)
+        } else {
+            setTimeout(() => setHide((
+                chatIdRef.current !== null   ||
+                agentIdRef.current !== null) ||
+                isCreateTaskRef.current      ||
+                showAgentsDialogRef.current  ||
+                showTaskDialogRef.current
+            ), 200)
+        }
+    }, [chatId, agentId, isCreateTask, showAgentsDialog, showTaskDialog])
 
     return (
         <div
             ref={containerRef}
             id="agent-floor"
             className={clsx(
-                "fixed bottom-0 left-0 w-full h-full pointer-events-none z-50 overflow-visible"
+                "fixed bottom-0 left-0 w-full h-full pointer-events-none z-50 overflow-visible",
+                hide && "opacity-0",
             )}
         >
             {/* ── PixiJS canvas — transparent, pointer-events:none ───────── */}
@@ -794,8 +882,8 @@ export default function TaskBarAgent() {
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onDoubleClick={() => setPosition({ x: 0, y: 0 })}
-                title="Drag to reposition agents"
-                data-tauri-cursor-region={isEditing  ? "true" : "false"}
+
+                data-tauri-cursor-region={isEditing ? "true" : "false"}
             >
                 <div className="absolute inset-0 pointer-events-none" style={{ overflow: 'visible' }}>
                     <Application
@@ -811,10 +899,6 @@ export default function TaskBarAgent() {
                             containerWidth={width}
                             layerHandle={layerHandle}
                             streamingSet={streamingSet}
-                            onAgentClick={idx => {
-                                const id = activeAgents[idx]?.id;
-                                if (id && !id.startsWith('dummy-')) setChatId(id);
-                            }}
                         />
                     </Application>
                 </div>
@@ -830,7 +914,7 @@ export default function TaskBarAgent() {
                             isEditing={isEditing}
                             posRef={layerHandle.positionsRef as RefObject<Float32Array>}
                             attackStateRef={layerHandle.attackStateRef as RefObject<Uint8Array>}
-                            onNavigate={() => { if (agent.id) setChatId(agent.id); }}
+                            onNavigate={() => { if (agent.id && !agent.id.startsWith('dummy-')) window.dispatchEvent(new CustomEvent('openChat', { detail: { chatId: agent.id } })); }}
                             requestBubbleSlot={requestBubbleSlot}
                             releaseBubbleSlot={releaseBubbleSlot}
                             registerBubbleSetter={registerBubbleSetter}

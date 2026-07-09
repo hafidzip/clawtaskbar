@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, memo, useMemo } from "react";
-import { Plus, Trash2, Edit2, Check, X, ChevronDown, Clock, Repeat, Calendar, Mic, Video, Volume2, FileText, File as FileIcon, FileCode, PowerOff, Terminal } from "lucide-react";
+import { Plus, Trash2, Edit2, Check, X, ChevronDown, Clock, Repeat, Calendar, Mic, Video, Volume2, FileText, File as FileIcon, FileCode, PowerOff, Terminal, Copy } from "lucide-react";
 import { Checkbox } from "./ui/checkbox";
 import { ScrollArea } from "./ui/scroll-area";
 import { Table, TableBody, TableCell, TableRow } from "./ui/table";
@@ -713,10 +713,18 @@ const TabRow = memo((
             separator: false,
             trigger: () => {
                 handleSaveAgent(m.id ?? "")
-                window.dispatchEvent(new CustomEvent('agent-update'));
             },
         }));
     }, [availableModels, handleSaveAgent]);
+
+
+    const [copied, setCopied] = useState(false);
+    const handleCopyId = useCallback((e: React.MouseEvent) => {
+        e.stopPropagation(); // Prevents triggering any row-level clicks
+        navigator.clipboard.writeText(tab.id);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 750);
+    }, [tab.id]);
 
     return (
         <TableRow className="border-accent/5 hover:bg-accent/5 transition-colors cursor-pointer h-12 group">
@@ -734,7 +742,7 @@ const TabRow = memo((
                         "w-1 h-1",
                         messageState.isRead ? "bg-transparent" : "bg-accent animate-scale",
                         "rounded-full",
-                    )}/>
+                    )} />
                 }
             </TableCell>
             {/* Query Cell */}
@@ -922,6 +930,19 @@ const TabRow = memo((
                 </TableCell>
             ) : (
                 <>
+                    <TableCell onClick={handleOpen} >
+                        <div className="flex items-center gap-2">
+                            <div
+                                title="Copy ID"
+                                onClick={handleCopyId}>
+                                {copied ? (
+                                    <Check className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                                ) : (
+                                    <Copy className="w-3.5 h-3.5 shrink-0 text-muted-foreground hover:text-foreground" />
+                                )}
+                            </div>
+                        </div>
+                    </TableCell>
                     {/* Normal Query Cell */}
                     <TableCell className="w-full font-medium group/query cursor-pointer h-14 py-1" onClick={handleOpen}>
                         <div className="flex items-center gap-1.5 justify-between w-full">
@@ -1029,6 +1050,8 @@ export default function Tasks({
             setTabs(prev => prev.map(t => t.id === id ? { ...t, ...newMetadata } : t));
         } catch (e) {
             console.error("Failed to update task", id, e);
+        } finally {
+            window.dispatchEvent(new CustomEvent('agent-update'));
         }
     }, [workspace, pyInvoke]);
 
@@ -1053,6 +1076,7 @@ export default function Tasks({
     };
     //  Core fetch (no stale-closure risk; reads from refs) 
     const loadTabs = useCallback(async (pageNum: number, reset: boolean) => {
+
         if (loadingRef.current) return;
         setLoadingBoth(true);
         // Lock the observer out during a reset so it can't race the initial fetch
@@ -1163,6 +1187,7 @@ export default function Tasks({
 
     //  Delete 
     const handleDelete = useCallback(async (id?: string) => {
+
         const ids = id ? [id] : Array.from(selectedIds);
         if (ids.length === 0) return;
         try {
@@ -1194,7 +1219,10 @@ export default function Tasks({
             setChatId(null)
         } catch (e) {
             console.error(e);
+        } finally {
+            window.dispatchEvent(new CustomEvent('agent-update'));
         }
+
     }, [selectedIds, workspace, pyInvoke, loadTabs, setChatId]);
     //  Open selected / open single 
     const openTab = (id: string) => {
@@ -1229,6 +1257,7 @@ export default function Tasks({
     const handleDeleteSelected = useCallback(() => handleDelete(), [handleDelete]);
 
     const handleDisableSelected = useCallback(async () => {
+        window.dispatchEvent(new CustomEvent('agent-update'));
         const ids = Array.from(selectedIds);
         if (ids.length === 0) return;
         try {
