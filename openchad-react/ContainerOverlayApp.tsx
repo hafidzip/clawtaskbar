@@ -19,7 +19,8 @@ import { getAllWebviews, getCurrentWebview, Webview } from '@tauri-apps/api/webv
 import { getCurrentWebviewWindow, WebviewWindow } from '@tauri-apps/api/webviewWindow'
 
 import { register, unregister, isRegistered } from "@tauri-apps/plugin-global-shortcut"
-import { getCurrentWindow, cursorPosition, currentMonitor, Window as TauriWindow, Monitor } from '@tauri-apps/api/window';
+import { getCurrentWindow, cursorPosition, currentMonitor, Window as TauriWindow } from '@tauri-apps/api/window';
+import type { Monitor } from '@tauri-apps/api/window';
 import { LogicalSize, LogicalPosition } from '@tauri-apps/api/dpi';
 
 let shortcutPromiseChain = Promise.resolve();
@@ -33,8 +34,8 @@ import Credentials from './components/credentials'
 import CustomEndpoint from './components/customendpoint'
 import McpServers from './components/mcp'
 import { useGlobal } from './components/useGlobal'
-import { Button } from './ui'
-import { AlarmCheck, Check, Code, Drama, GitBranch, Globe, HardDrive, Key, ListTodo, Plus, Search, Settings, X, Info } from 'lucide-react'
+import { Button, Spinner } from './ui'
+import { AlarmCheck, Check, Code, Drama, GitBranch, Globe, HardDrive, Key, ListTodo, Plus, Search, Settings, X, Info, Wrench } from 'lucide-react'
 import clsx from 'clsx'
 import { Dropdown } from './components/dropdown'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -45,7 +46,7 @@ import remarkGfm from 'remark-gfm'
 import Composer, { type ScheduleInterval } from './components/composer'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import Tasks from './components/Tasks'
-import { useDatabase, generateIdFromString, type IAgent } from './index'
+import { useDatabase, generateIdFromString, type IAgent, AsyncLock } from './index'
 import Chat from './components/chat'
 import AgentDialog from './components/AgentDialog'
 import Agents from './components/Agents'
@@ -56,7 +57,9 @@ import TaskBarAgent from './TaskBarAgent'
 import TimerApp from './TimerApp'
 import StopwatchApp from './StopwatchApp'
 import { createTodoListApp, normalizeTodoListMarkdown } from './TodoListApp'
-import { createBrowserApp } from './BrowserOverlay'
+import { createBrowserApp, BrowserApp } from './BrowserOverlay'
+import { invoke } from '@tauri-apps/api/core'
+import Tools from './components/Tools'
 
 
 export type OverlayApp = {
@@ -130,6 +133,25 @@ function createHtmlSourceApp(html: any): React.ComponentType {
     return HtmlSourceApp;
 }
 
+const normalizeUrl = (input: string): string => {
+    const trimmed = input.trim()
+    if (!trimmed) return ''
+
+    // Already has a protocol — use as-is
+    if (/^https?:\/\//i.test(trimmed)) return trimmed
+
+    // Looks like a bare domain or domain+path (no spaces, has a dot, valid chars)
+    // e.g. "github.com", "github.com/user/repo", "www.example.co.uk"
+    const looksLikeDomain =
+        !trimmed.includes(' ') &&
+        /^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+([/?#].*)?$/.test(trimmed)
+
+    if (looksLikeDomain) return `https://${trimmed}`
+
+    // Everything else → Google search
+    return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`
+}
+
 
 // ============================================================================
 // OverlayAppItem — memoized per-app wrapper with drag / rotate / scale
@@ -140,6 +162,7 @@ function createHtmlSourceApp(html: any): React.ComponentType {
 interface OverlayAppItemProps {
     contentProtectedWindowRef: RefObject<TauriWindow | null>,
     browserWindowRef: RefObject<TauriWindow | null>,
+    monitorRef: RefObject<Monitor | null>,
     app: OverlayApp;
     isEditing: boolean;
     isSelected: boolean;
@@ -163,6 +186,7 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
     app,
     contentProtectedWindowRef,
     browserWindowRef,
+    monitorRef,
     isEditing,
     isSelected,
     onSelect,
@@ -394,7 +418,7 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
             if (app.browser) {
                 onUpdate(app.id, {
                     pos: { x: live.current.x, y: live.current.y },
-                    App: createBrowserApp(live.current.width, live.current.height, app.browser.opacity, contentProtectedWindowRef, browserWindowRef, app.browser.url, app.browser.css, app.browser.invisible, app.browser.contentProtection),
+                    App: createBrowserApp(live.current.width, live.current.height, app.browser.opacity, contentProtectedWindowRef, browserWindowRef, monitorRef, app.browser.url, app.browser.css, app.browser.invisible, app.browser.contentProtection),
                     browser: {
                         ...app.browser,
                         width: live.current.width,
@@ -431,7 +455,7 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
                 clearTimeout((onWheel as any)._t);
                 (onWheel as any)._t = window.setTimeout(() => {
                     onUpdate(app.id, {
-                        App: createBrowserApp(live.current.width, live.current.height, app.browser!.opacity, contentProtectedWindowRef, browserWindowRef, app.browser!.url, app.browser!.css, app.browser!.invisible, app.browser!.contentProtection),
+                        App: createBrowserApp(live.current.width, live.current.height, app.browser!.opacity, contentProtectedWindowRef, browserWindowRef, monitorRef, app.browser!.url, app.browser!.css, app.browser!.invisible, app.browser!.contentProtection),
                         browser: {
                             ...app.browser!,
                             width: live.current.width,
@@ -553,33 +577,63 @@ const OverlayAppItem = React.memo(function OverlayAppItem({
             )}
             {/* Disable pointer events on the inner app when editing so drag works */}
             <div style={{ pointerEvents: isEditing ? 'none' : 'auto' }}>
-                <AppComponent
-                    id={app.id}
-                    data={app.data}
-                    onUpdateData={(data: any) => {
-                        const patch: Partial<OverlayApp> = { data };
-                        if (app.todo !== undefined) {
-                            patch.todo = data;
-                        }
-                        if (app.html !== undefined) {
-                            patch.html = data;
-                        }
-                        onUpdate(app.id, patch);
-                    }}
-                />
+                {app.browser ? (
+                    <BrowserApp
+                        width={app.browser.width}
+                        height={app.browser.height}
+                        opacity={app.browser.opacity}
+                        contentProtectedWindowRef={contentProtectedWindowRef}
+                        browserWindowRef={browserWindowRef}
+                        monitorRef={monitorRef}
+                        url={app.browser.url}
+                        css={app.browser.css}
+                        invisible={app.browser.invisible}
+                        contentProtection={app.browser.contentProtection}
+                    />
+                ) : (
+                    <AppComponent
+                        id={app.id}
+                        data={app.data}
+                        onUpdateData={(data: any) => {
+                            const patch: Partial<OverlayApp> = { data };
+                            if (app.todo !== undefined) {
+                                patch.todo = data;
+                            }
+                            if (app.html !== undefined) {
+                                patch.html = data;
+                            }
+                            onUpdate(app.id, patch);
+                        }}
+                    />
+                )}
             </div>
         </div>
     );
     return content;
 }, (prev, next) => {
-    // Custom comparator: only re-render when this item's data actually changed
+    // Custom comparator: only re-render when this item's data actually changed.
+    // For browser apps we compare individual browser fields rather than app.App
+    // (which is always a new reference after createBrowserApp), so that changing
+    // e.g. opacity only triggers a prop update on the stable BrowserApp instead
+    // of a full unmount/remount.
+    const browserSame = (
+        prev.app.browser === next.app.browser || (
+            prev.app.browser?.width === next.app.browser?.width &&
+            prev.app.browser?.height === next.app.browser?.height &&
+            prev.app.browser?.opacity === next.app.browser?.opacity &&
+            prev.app.browser?.url === next.app.browser?.url &&
+            prev.app.browser?.css === next.app.browser?.css &&
+            prev.app.browser?.invisible === next.app.browser?.invisible &&
+            prev.app.browser?.contentProtection === next.app.browser?.contentProtection
+        )
+    );
     return (
         prev.app.id === next.app.id &&
         prev.app.pos.x === next.app.pos.x &&
         prev.app.pos.y === next.app.pos.y &&
         prev.app.rotation === next.app.rotation &&
         prev.app.scale === next.app.scale &&
-        prev.app.App === next.app.App &&
+        (prev.app.browser ? browserSame : prev.app.App === next.app.App) &&
         prev.app.data === next.app.data &&
         prev.isEditing === next.isEditing &&
         prev.isSelected === next.isSelected &&
@@ -658,6 +712,8 @@ export default function ContainerOverlayApp(
     const [chatId, setChatId] = useGlobal<string | null>('chatId', { initialValue: null })
     const [agentId, setAgentId] = useGlobal<string | null>('agentId', { initialValue: null })
     const [showAgentsDialog, setShowAgentsDialog] = useGlobal<boolean>('showAgentsDialog', { initialValue: false })
+    const [showToolsDialog, setShowToolsDialog] = useGlobal('showToolsDialog', { initialValue: false });
+    const [showAgentViz, setShowAgentViz] = useDatabaseImpl<boolean>('showAgentViz', { initialValue: true })
     const [searchAgentsQuery, setSearchAgentsQuery] = useState('');
     const [dialog, setDialog] = useGlobal<string>("overlay-app-dialog", { initialValue: '' })
     const [model, setModel] = useDatabaseImpl<Model>("model", { initialValue: { name: null, id: null } });
@@ -667,7 +723,11 @@ export default function ContainerOverlayApp(
     const [showCredentialsDialog, setShowCredentialsDialog] = useGlobal('showCredentialsDialog', { initialValue: false })
     const [showLocalModelDialog, setShowLocalModelDialog] = useGlobal('showLocalModelDialog', { initialValue: false })
     const [showCustomEndpointDialog, setShowCustomEndpointDialog] = useGlobal('showCustomEndpointDialog', { initialValue: false })
-    const [setupModel, setSetupModel] = useState(false);
+
+    const [setupModel, setSetupModel] = useGlobal('setupModel', { initialValue: false })
+    const [llamaCppOrMlxIsInstalled, setLlamaCppOrMlxIsInstalled] = useGlobal('llamaCppOrMlxIsInstalled', { initialValue: false });
+
+    const [isInstalling, setIsInstalling] = useGlobal('isInstalling', { initialValue: false });
     const [appsState, setAppsState] = useGlobal<OverlayApp[]>("overlay-apps", { initialValue: [] });
     const [isLoaded, setIsLoaded] = useState(false);
     const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -678,6 +738,22 @@ export default function ContainerOverlayApp(
     const mainWindowRef = useRef<TauriWindow | null>(null)
     const mainWebviewRef = useRef<Webview | null>(null)
     const monitorRef = useRef<Monitor | null>(null)
+
+    useEffect(() => {
+        (async () => {
+            const r = await pyInvoke('check_backend')
+            console.warn(r);
+            setLlamaCppOrMlxIsInstalled(r.is_installed)
+            setIsInstalling(r.is_installing)
+        })()
+    }, [])
+
+    usePythonEvent('backend-installed', async (data) => {
+        if (data.success) {
+            setLlamaCppOrMlxIsInstalled(true);
+            setIsInstalling(false);
+        }
+    });
 
     useEffect(() => {
 
@@ -739,7 +815,7 @@ export default function ContainerOverlayApp(
                         if (item.browser) {
                             return {
                                 ...item,
-                                App: createBrowserApp(item.browser.width, item.browser.height, item.browser.opacity, item.browser.url, item.browser.css, item.browser.invisible, item.browser.contentProtection)
+                                App: createBrowserApp(item.browser.width, item.browser.height, item.browser.opacity, contentProtectedWindowRef, browserWindowRef, monitorRef, item.browser.url, item.browser.css, item.browser.invisible, item.browser.contentProtection)
                             };
                         }
                         if (item.todo) {
@@ -850,16 +926,18 @@ export default function ContainerOverlayApp(
                             main,
                             null,
                             {
-                                url: 'https://example.com/', //(browser.url && /^https?:\/\//.test(browser.url)) ? browser.url : 'about:blank',
+                                url: app.browser.url ? normalizeUrl(app.browser.url) : 'about:blank',
                                 width: 500,
                                 height: 500,
-                                x: 0,
-                                y: 0,
+                                x: -1000,
+                                y: -1000,
+                                transparent: true,
                             });
                         if (w) {
                             if (browserWindowRef.current && contentProtectedWindowRef.current) {
                                 await sleep(250)
                                 await w.reparent(app.browser.contentProtection ? contentProtectedWindowRef.current : browserWindowRef.current)
+                                window.dispatchEvent(new CustomEvent('new-webview-created', { detail: { id: app.id } }));
                             }
                         }
                     }
@@ -868,7 +946,20 @@ export default function ContainerOverlayApp(
         })()
     }, [appsState])
 
+    usePythonEvent('eval', async (data) => {
+        if (data.label !== 'main') {
+            await AsyncLock.run(async () => {
+                await invoke('eval_in_webview', {
+                    label: data.label,
+                    script: data.script,
+                });
+            })
+        }
+    });
+
     const [isEditing, setIsEditing] = useGlobal('overlay-editing', { initialValue: false });
+    const [, setIsContextMenuOpen] = useGlobal('overlay-context-menu-open', { initialValue: false });
+
     const isEditingRef = useRef(isEditing);
     isEditingRef.current = isEditing;
 
@@ -987,11 +1078,11 @@ export default function ContainerOverlayApp(
 
     const setIgnoreCursorEvents = async (ignore: boolean, App?: OverlayApp) => {
         // contentProtectedWindow: pass through only when cursor is over a browser app with contentProtection=true
-        await contentProtectedWindowRef.current?.setIgnoreCursorEvents(ignore || isEditingRef.current || !App?.browser?.contentProtection);
+        await contentProtectedWindowRef.current?.setIgnoreCursorEvents(ignore || isEditingRef.current || !App?.browser?.contentProtection || !!App?.browser?.invisible);
         // browserWindow: pass through only when cursor is over a browser app with contentProtection=false/unset
         // If App has no .browser (e.g. TimerApp), !App?.browser is true → keep ignoring so main window gets the click
-        await browserWindowRef.current?.setIgnoreCursorEvents(ignore || isEditingRef.current || !App?.browser || !!App?.browser?.contentProtection);
-        await mainWindowRef.current?.setIgnoreCursorEvents(ignore);
+        await browserWindowRef.current?.setIgnoreCursorEvents(ignore || isEditingRef.current || !App?.browser || !!App?.browser?.contentProtection || !!App?.browser?.invisible);
+        await mainWindowRef.current?.setIgnoreCursorEvents(ignore || !!App?.browser?.invisible);
     }
 
     useEffect(() => {
@@ -1151,6 +1242,18 @@ export default function ContainerOverlayApp(
                 setAppsState((prev: OverlayApp[]) =>
                     prev.map(a => a.id === id && a.browser ? {
                         ...a,
+                        App: createBrowserApp(
+                            a.browser.width,
+                            a.browser.height,
+                            a.browser.opacity,
+                            contentProtectedWindowRef,
+                            browserWindowRef,
+                            monitorRef,
+                            a.browser.url,
+                            a.browser.css,
+                            a.browser.invisible,
+                            !a.browser.contentProtection
+                        ),
                         browser: { ...a.browser, contentProtection: !a.browser.contentProtection }
                     } : a)
                 );
@@ -1159,6 +1262,18 @@ export default function ContainerOverlayApp(
                 setAppsState((prev: OverlayApp[]) =>
                     prev.map(a => a.id === id && a.browser ? {
                         ...a,
+                        App: createBrowserApp(
+                            a.browser.width,
+                            a.browser.height,
+                            a.browser.opacity,
+                            contentProtectedWindowRef,
+                            browserWindowRef,
+                            monitorRef,
+                            a.browser.url,
+                            a.browser.css,
+                            !a.browser.invisible,
+                            a.browser.contentProtection
+                        ),
                         browser: { ...a.browser, invisible: !a.browser.invisible }
                     } : a)
                 );
@@ -1430,6 +1545,7 @@ export default function ContainerOverlayApp(
                             setShowCustomEndpointDialog(false);
                             setShowLocalModelDialog(false);
                             setShowAgentsDialog(false);
+                            setShowToolsDialog(false);
                         })
                     }
 
@@ -1448,10 +1564,11 @@ export default function ContainerOverlayApp(
                             setShowCredentialsDialog(false);
                             setShowCustomEndpointDialog(false);
                             setShowLocalModelDialog(false);
+                            setShowToolsDialog(false);
                         })
                     }
-                    if (!(await isRegistered("CmdOrCtrl+Shift+Y"))) {
-                        await register("CmdOrCtrl+Shift+Y", async () => {
+                    if (!(await isRegistered("CmdOrCtrl+Shift+H"))) {
+                        await register("CmdOrCtrl+Shift+H", async () => {
                             setOpenWithY(true);
                             setIsEditing(true);
                             setDialog('')
@@ -1463,6 +1580,7 @@ export default function ContainerOverlayApp(
                             setShowCredentialsDialog(false);
                             setShowCustomEndpointDialog(false);
                             setShowLocalModelDialog(false);
+                            setShowToolsDialog(false);
                             setShowAgentsDialog(false);
                         })
                     }
@@ -1479,6 +1597,7 @@ export default function ContainerOverlayApp(
                             setShowCredentialsDialog(false);
                             setShowCustomEndpointDialog(false);
                             setShowLocalModelDialog(false);
+                            setShowToolsDialog(false);
                             setShowAgentsDialog(true);
                         })
                     }
@@ -1501,6 +1620,7 @@ export default function ContainerOverlayApp(
                             setShowCustomEndpointDialog(false);
                             setShowLocalModelDialog(false);
                             setShowAgentsDialog(false);
+                            setShowToolsDialog(false);
                         })
                     }
                 } catch (err) {
@@ -1518,8 +1638,8 @@ export default function ContainerOverlayApp(
                     if (await isRegistered("CmdOrCtrl+Shift+T")) {
                         await unregister("CmdOrCtrl+Shift+T");
                     }
-                    if (await isRegistered("CmdOrCtrl+Shift+Y")) {
-                        await unregister("CmdOrCtrl+Shift+Y");
+                    if (await isRegistered("CmdOrCtrl+Shift+H")) {
+                        await unregister("CmdOrCtrl+Shift+H");
                     }
                     if (await isRegistered("CmdOrCtrl+Shift+G")) {
                         await unregister("CmdOrCtrl+Shift+G");
@@ -1756,15 +1876,15 @@ export default function ContainerOverlayApp(
                             </div>
                         </div>}
                     </AnimatePresence>
-                    <ContextMenu key={isEditing ? "editing" : "default"}>
+                    <ContextMenu onOpenChange={setIsContextMenuOpen}>
                         <ContextMenuTrigger disabled={!isEditing}>
                             <div style={{ position: 'absolute', inset: 0 }}>
                                 {appsState.map((app: OverlayApp) => (
-                                    <OverlayAppIdContext.Provider value={app.id}>
+                                    <OverlayAppIdContext.Provider key={app.id} value={app.id}>
                                         <OverlayAppItem
                                             contentProtectedWindowRef={contentProtectedWindowRef}
                                             browserWindowRef={browserWindowRef}
-                                            key={app.id}
+                                            monitorRef={monitorRef}
                                             app={app}
                                             isEditing={isEditing && dialog === ''}
                                             isSelected={app.id === selectedAppId && (
@@ -2003,12 +2123,30 @@ export default function ContainerOverlayApp(
                     <Dropdown
                         content={[
                             {
+                                content: <div> Pixel Art AgentViz </div>,
+                                shortcut: showAgentViz ? <div>ON</div> : <div>OFF</div>,
+                                children: null,
+                                separator: false,
+                                trigger: () => {
+                                    setShowAgentViz(!showAgentViz)
+                                }
+                            },
+                            {
                                 content: <div> Agents </div>,
                                 shortcut: <Drama size={16} />,
                                 children: null,
                                 separator: false,
                                 trigger: () => {
                                     setShowAgentsDialog(true);
+                                }
+                            },
+                            {
+                                content: <div> Tools </div>,
+                                shortcut: <Wrench size={16} />,
+                                children: null,
+                                separator: false,
+                                trigger: () => {
+                                    setShowToolsDialog(true);
                                 }
                             },
                             ...(typeof window !== 'undefined' && !!(window as any).__TAURI__) ? [{
@@ -2156,29 +2294,56 @@ export default function ContainerOverlayApp(
                         {/* Options */}
                         <div className='flex flex-col gap-3 p-6'>
                             {/* Local Model */}
-                            <button
-                                onClick={() => setShowLocalModelDialog(true)}
-                                className='group w-full text-left p-4 border border-[hsl(var(--chat-border))] rounded-lg hover:border-primary/50 hover:bg-primary/5 transition-all duration-200'>
+                            <div
+                                onClick={() => {
+                                    if (llamaCppOrMlxIsInstalled) setShowLocalModelDialog(true)
+                                }}
+                                className={clsx(
+                                    'group w-full text-left p-4 rounded-lg  transition-all duration-200',
+                                    llamaCppOrMlxIsInstalled ? 'border border-[hsl(var(--chat-border))] hover:border-primary/50 hover:bg-primary/5' : 'bg-black/25'
+                                )}>
                                 <div className='flex items-start gap-4'>
-                                    <div className='mt-0.5 p-2 rounded-md bg-muted group-hover:bg-primary/10 transition-colors'>
+                                    <div className={clsx(
+                                        'mt-0.5 p-2 rounded-md',
+                                        llamaCppOrMlxIsInstalled && 'bg-muted group-hover:bg-primary/10 transition-colors'
+                                    )}>
                                         {/* CPU / local icon */}
-                                        <svg className='w-5 h-5 text-muted-foreground group-hover:text-primary transition-colors' fill='none' viewBox='0 0 24 24' stroke='currentColor' strokeWidth={1.5}>
+                                        <svg className={
+                                            clsx
+                                                (
+                                                    'w-5 h-5 transition-colors',
+                                                    llamaCppOrMlxIsInstalled && 'text-muted-foreground group-hover:text-primary'
+                                                )
+                                        } fill='none' viewBox='0 0 24 24' stroke='currentColor' strokeWidth={1.5}>
                                             <path strokeLinecap='round' strokeLinejoin='round' d='M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Zm.75-12h9v9h-9v-9Z' />
                                         </svg>
                                     </div>
                                     <div className='flex-1'>
                                         <div className='flex items-center justify-between'>
                                             <span className='text-sm font-medium'>Import Local Model</span>
-                                            <span className='text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded-full'>Offline</span>
+                                            <span className={clsx(
+                                                'text-xs px-2 py-0.5 rounded-full',
+                                                llamaCppOrMlxIsInstalled ? 'text-muted-foreground bg-muted' : 'opacity-0 select-none'
+                                            )}>Offline</span>
                                         </div>
-                                        <p className='text-xs text-muted-foreground mt-1 leading-relaxed'>
-                                            Run models entirely on your device, no internet required. Supports <span className='text-foreground/70 font-medium'>.gguf</span> (llama.cpp) and <span className='text-foreground/70 font-medium'>.mlx</span> (Apple Silicon) formats.
-                                        </p>
+                                        <div className='flex items-center gap-4'>
+                                            <p className='text-xs text-muted-foreground mt-1 leading-relaxed'>
+                                                Run models entirely on your device, no internet required. Supports <span className='text-foreground/70 font-medium'>.gguf</span> (llama.cpp) {(window as any).IS_MACOS && <>and <span className='text-foreground/70 font-medium'>.mlx</span> (Apple Silicon) formats.</>}
+                                            </p>
+                                            {!llamaCppOrMlxIsInstalled && <Button className='flex items-center gap-1' onClick={async (e) => {
+                                                e.stopPropagation()
+                                                setIsInstalling(true);
+                                                await pyInvoke('install_local_backend');
+                                            }} size={'sm'}>
+                                                <span>{isInstalling ? 'Installing' : 'Install'}</span>  {isInstalling && <Spinner />}
+                                            </Button>}
+                                        </div>
                                     </div>
+
                                 </div>
-                            </button>
+                            </div>
                             {/* API Credentials */}
-                            <button
+                            <div
                                 onClick={() => setShowCredentialsDialog(true)}
                                 className='group w-full text-left p-4 border border-[hsl(var(--chat-border))] rounded-lg hover:border-primary/50 hover:bg-primary/5 transition-all duration-200'>
                                 <div className='flex items-start gap-4'>
@@ -2206,8 +2371,8 @@ export default function ContainerOverlayApp(
                                         </div>
                                     </div>
                                 </div>
-                            </button>
-                            <button
+                            </div>
+                            <div
                                 onClick={() => setShowCustomEndpointDialog(true)}
                                 className='group w-full text-left p-4 border border-[hsl(var(--chat-border))] rounded-lg hover:border-primary/50 hover:bg-primary/5 transition-all duration-200'>
                                 <div className='flex items-start gap-4'>
@@ -2235,7 +2400,7 @@ export default function ContainerOverlayApp(
                                         </div>
                                     </div>
                                 </div>
-                            </button>
+                            </div>
                         </div>
                         {/* Footer */}
                         <div className='px-6 pb-5 flex items-center justify-between'>
@@ -2293,6 +2458,18 @@ export default function ContainerOverlayApp(
                             </DialogTitle>
                         </DialogHeader>
                         <Agents workspace={'global'} isOpen={showAgentsDialog} setOpen={setShowAgentsDialog} query={searchAgentsQuery} />
+                    </DialogContent>
+                </DialogUI>
+            }
+            {
+                <DialogUI open={showToolsDialog} onOpenChange={setShowToolsDialog}>
+                    <DialogContent className="max-w-4xl h-[80vh] flex flex-col border-accent/20 bg-card p-0 overflow-hidden shadow-2xl">
+                        <DialogHeader>
+                            <DialogTitle className="hidden">
+                                Tools
+                            </DialogTitle>
+                        </DialogHeader>
+                        <Tools isOpen={showToolsDialog} />
                     </DialogContent>
                 </DialogUI>
             }
@@ -2521,7 +2698,7 @@ export default function ContainerOverlayApp(
                                     setAppsState((prev: OverlayApp[]) =>
                                         prev.map(a => a.id === editingBrowserId ? {
                                             ...a,
-                                            App: createBrowserApp(w, h, o, contentProtectedWindowRef, browserWindowRef, u, c, browserInvisible, browserContentProtection),
+                                            App: createBrowserApp(w, h, o, contentProtectedWindowRef, browserWindowRef, monitorRef, u, c, browserInvisible, browserContentProtection),
                                             browser: {
                                                 width: w,
                                                 height: h,
@@ -2537,7 +2714,7 @@ export default function ContainerOverlayApp(
                                 } else {
                                     const newApp: OverlayApp = {
                                         id: uuidv4(),
-                                        App: createBrowserApp(w, h, o, contentProtectedWindowRef, browserWindowRef, u, c, browserInvisible, browserContentProtection),
+                                        App: createBrowserApp(w, h, o, contentProtectedWindowRef, browserWindowRef, monitorRef, u, c, browserInvisible, browserContentProtection),
                                         pos: { x: 0, y: 0 },
                                         rotation: 0,
                                         scale: 1,
@@ -2558,7 +2735,8 @@ export default function ContainerOverlayApp(
                         </div>
                     </div>
                 </DialogContent>
-            </DialogUI>}
+            </DialogUI>
+            }
 
 
         </div>

@@ -1297,6 +1297,8 @@ export default function Tasks({
         });
     })
 
+    usePythonEvent(`db_changed:${workspace}.tasks`, async () => await loadTabs(0, true));
+
 
     //  Render 
     const allSelected = tabs.length > 0 && selectedIds.size === tabs.length;

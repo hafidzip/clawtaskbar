@@ -3,7 +3,7 @@ import { Webview } from "@tauri-apps/api/webview";
 import { AsyncLock, setGlobal } from "openchad-react";
 import { Window as TauriWindow } from "@tauri-apps/api/window";
 import { createContext } from "react";
-import { RefObject } from "react";
+import type { RefObject } from "react";
 export * from "../utils/utils"
 
 export { default as uuidv4 } from "../utils/uuid"
@@ -17,6 +17,7 @@ export interface CreateWebviewOptions {
     height?: number;
     incognito?: boolean;
     userAgent?: string;
+    transparent?: boolean;
 }
 
 export const OverlayAppIdContext = createContext('');
@@ -49,6 +50,7 @@ export async function createWebview(
                     height: options.height ?? 100,
                     incognito: options.incognito,
                     userAgent: options.userAgent,
+                    transparent: options.transparent,
                 },
             });
             w = await Webview.getByLabel(createdLabel);

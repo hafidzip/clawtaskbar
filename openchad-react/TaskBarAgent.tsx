@@ -624,6 +624,7 @@ export default function TaskBarAgent() {
     showTaskDialogRef.current = showTaskDialog;
 
     const [isCreateTask, setIsCreateTask] = useGlobal('overlay-create-task', { initialValue: false });
+    const [showAgentViz] = useDatabaseImpl<boolean>('showAgentViz', { initialValue: true })
     const isCreateTaskRef = useRef(isCreateTask);
     isCreateTaskRef.current = isCreateTask;
 
@@ -631,7 +632,7 @@ export default function TaskBarAgent() {
 
     const [_isEditing] = useGlobal('overlay-editing', { initialValue: false });
     const { tasks } = useAvailableTasks();
-    const isEditing = _isEditing && (chatId === null || agentId === null) && (!isCreateTaskRef.current && !showAgentsDialogRef.current && !showTaskDialogRef.current);
+    const isEditing = _isEditing && showAgentViz && (chatId === null || agentId === null) && (!isCreateTaskRef.current && !showAgentsDialogRef.current && !showTaskDialogRef.current);
 
 
     // Dragging logic for the agent floor
@@ -865,7 +866,7 @@ export default function TaskBarAgent() {
             id="agent-floor"
             className={clsx(
                 "fixed bottom-0 left-0 w-full h-full pointer-events-none z-50 overflow-visible",
-                hide && "opacity-0",
+                (hide || !showAgentViz) && "opacity-0",
             )}
         >
             {/* ── PixiJS canvas — transparent, pointer-events:none ───────── */}
