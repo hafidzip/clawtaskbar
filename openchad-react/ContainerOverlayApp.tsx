@@ -923,9 +923,7 @@ export default function ContainerOverlayApp(
                     if (!existing) {
                         const w = await createWebview(
                             label,
-                            win,
                             main,
-                            null,
                             {
                                 url: app.browser.url ? normalizeUrl(app.browser.url) : 'about:blank',
                                 width: 500,
