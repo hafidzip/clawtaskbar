@@ -2217,9 +2217,9 @@ export default function ContainerOverlayApp(
                                 trigger: () => {
                                     setIsEditing(false);
                                     if (isTauri) {
-                                        openUrl(Repository || 'https://github.com/openchad/openchad')
+                                        openUrl(Repository || 'https://github.com/hafidzip/clawtaskbar')
                                     } else {
-                                        window.open(Repository || 'https://github.com/openchad/openchad', '_blank')
+                                        window.open(Repository || 'https://github.com/hafidzip/clawtaskbar', '_blank')
                                     }
                                 }
                             },
