@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { selectModel } from './components/sidebar'
 import React from 'react'
 import { usePython, usePythonEvent } from './components/usePython'
 import { useSettings } from './components/useSettings'

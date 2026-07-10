@@ -4,7 +4,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ScrollArea } from "./ui/scroll-area";
 import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 import { usePython, usePythonEvent } from "./usePython";
-import { formatTaskTime, LucideIcons, addTab, TabInfo, TabState, deleteTabWithGroupSelection } from "../utils/state";
+import { formatTaskTime, LucideIcons } from "../utils/state";
 import { Spinner } from "./ui/spinner";
 import clsx from "clsx";
 import { useGlobal } from "./useGlobal";
@@ -1013,7 +1013,7 @@ const TabRow = memo((
 });
 
 export default function Tasks({
-    workspace, isOpen, setOpen, query, openInTab
+    workspace, isOpen, setOpen, query
 }: {
     workspace?: string | null;
     isOpen: boolean;
@@ -1021,7 +1021,6 @@ export default function Tasks({
     query: string;
     openInTab?: boolean;
 }) {
-    const { SetActive } = useSnapshot(TabInfo);
     const [, setChatId] = useGlobal<string | null>('chatId', { initialValue: null })
     const { pyInvoke } = usePython();
     const { agents, isLoading } = useAvailableAgents()
@@ -1194,7 +1193,6 @@ export default function Tasks({
             const placeholders = ids.map(() => "?").join(",");
             for (const i of ids) {
                 try {
-                    await deleteTabWithGroupSelection(i);
                     await handleStopStreamingTask(i);
                 } catch (e) {
                     console.error("Failed to check/stop task", i, e);
@@ -1227,25 +1225,7 @@ export default function Tasks({
     const openTab = (id: string) => {
         const tab = tabsRef.current.find((t: any) => t.id === id);
         if (tab) {
-            if (openInTab) {
-                addTab({
-                    uuid: id,
-                    title: id,
-                    iconOverride: tab.icon || "AlarmClockCheck",
-                    layout: "single",
-                    childrenProps: {
-                        [id]: {
-                            icon: tab.icon || "AlarmClockCheck",
-                            title: id,
-                            appname: "default",
-                            data: { dontStop: true }
-                        }
-                    }
-                });
-                SetActive(id);
-            } else {
-                setChatId(tab.id)
-            }
+            setChatId(tab.id)
         }
     };
     const handleOpenId = useCallback((id: string) => {

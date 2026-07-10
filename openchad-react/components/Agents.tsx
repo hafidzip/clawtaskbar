@@ -4,7 +4,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ScrollArea } from "./ui/scroll-area";
 import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 import { usePython } from "./usePython";
-import { formatTaskTime, LucideIcons, TabInfo, deleteTabWithGroupSelection } from "../utils/state";
+import { formatTaskTime, LucideIcons } from "../utils/state";
 import { Spinner } from "./ui/spinner";
 import clsx from "clsx";
 import { useGlobal } from "./useGlobal";
@@ -229,7 +229,6 @@ export default function Agents({
                 const next = new Set(prev);
                 ids.forEach(uuid => {
                     next.delete(uuid);
-                    (async () => { await deleteTabWithGroupSelection(uuid); })();
                 });
                 return next;
             });
