@@ -3,6 +3,7 @@ import { OverlayAppIdContext } from "./utils";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Webview } from "@tauri-apps/api/webview";
 import { currentMonitor, getCurrentWindow, Monitor, Window as TauriWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import { useGlobal } from "./components/useGlobal";
 import { usePython } from "./components/usePython";
 
@@ -59,6 +60,9 @@ export const BrowserApp = React.memo(function BrowserApp({
     const containerRef = useRef<HTMLDivElement>(null);
     const id = useContext(OverlayAppIdContext);
     const webviewRef = useRef<Webview | null>(null);
+    const cssRef = useRef(css);
+    cssRef.current = css;
+    const isFirstRender = useRef(true);
     const [isEditing] = useGlobal('overlay-editing', { initialValue: false });
     const isEditingRef = useRef(isEditing)
     isEditingRef.current = isEditing;
@@ -100,6 +104,17 @@ export const BrowserApp = React.memo(function BrowserApp({
         })()
     }, [url]);
 
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
+        if (!isTauri || !id) return;
+        const label = `webview-agent-${id}`;
+        invoke('eval_in_webview', { label, script: "window.location.reload()" })
+            .catch(err => console.error("[BrowserOverlay] reload failed:", err));
+    }, [css]);
+
     // Resolve the webview by label once the id is available
     useEffect(() => {
         if (!isTauri || !id) return;
@@ -123,6 +138,27 @@ export const BrowserApp = React.memo(function BrowserApp({
                 webviewRef.current = await Webview.getByLabel(label)
             }
         }
+        const onPageLoaded = async (event: Event) => {
+            const { detail } = event as CustomEvent;
+            if (detail.target === `webview-agent-${id}`) {
+                const currentCss = cssRef.current;
+                if (currentCss) {
+                    const escaped = currentCss.replace(/\\/g, '\\\\').replace(/`/g, '\\`');
+                    const script = `
+(function() {
+    var style = document.getElementById('__openbrowser_injected_css__');
+    if (!style) {
+        style = document.createElement('style');
+        style.id = '__openbrowser_injected_css__';
+        document.head.appendChild(style);
+    }
+    style.textContent = \`${escaped}\`;
+})();
+`;
+                    await invoke('eval_in_webview', { label: `webview-agent-${id}`, script });
+                }
+            }
+        }
         // TODO
         // const checkFullscreen = async (e: Event) => {
         //     const { detail } = e as CustomEvent;
@@ -133,9 +169,11 @@ export const BrowserApp = React.memo(function BrowserApp({
 
         // window.addEventListener('fullscreen_changed', checkFullscreen);
         window.addEventListener('new-webview-created', onCreated)
+        window.addEventListener('update_location', onPageLoaded)
         return () => {
             // window.removeEventListener('fullscreen_changed', checkFullscreen);
             window.removeEventListener('new-webview-created', onCreated)
+            window.removeEventListener('update_location', onPageLoaded)
         }
     }, []);
 
