@@ -20,7 +20,8 @@ const ignoredDirs = [
     'ModelProvider',
     'Workspaces',
     'build',
-    'frontend'
+    'frontend',
+    "Extensions"
 ].map(dir => path.resolve(__dirname, dir).replace(/\\/g, '/'))
 
 export default defineConfig(({ mode }) => ({
