@@ -6,7 +6,6 @@ import clsx from "clsx";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
-import { addTab } from "openchad-react/utils/state";
 import { uuidv4 } from "openchad-react/utils";
 import { useGlobal } from "./useGlobal";
 
