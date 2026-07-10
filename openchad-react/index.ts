@@ -1,4 +1,3 @@
-import Container, { type Project } from "./Container"
 import type { AppInfo, Model } from "./utils/utils"
 import { usePython, usePythonEvent } from "./components/usePython"
 import { sha256 } from 'js-sha256';
@@ -7,7 +6,7 @@ import { useFileImpl } from "./components/useFile";
 import { useFolderImpl } from "./components/useFolder";
 import useElementSize from "./components/hooks/useElementSize";
 import { useGlobal as useGlobalImpl, setGlobal } from "./components/useGlobal";
-import type { MessageState } from "./components/default-page";
+import type { MessageState } from "./components/chat";
 import { OpenChadIcon } from "./components/open-chad-icon";
 import ContainerOverlayApp from "./ContainerOverlayApp";
 import { proxy, ref, useSnapshot } from "valtio";
@@ -264,7 +263,6 @@ export {
     useSnapshot,
     useMenuBar,
     ContainerOverlayApp,
-    Container,
     Dropdown,
     type DropdownMenuItemProps,
     useDatabase,
@@ -283,7 +281,6 @@ export {
     uuidv4,
     type AgentNode,
     type AppInfo,
-    type Project,
     type MessageState,
     type IAgent
 } 
