@@ -3,7 +3,7 @@ import { FolderOpen, Trash2, Package, HardDrive, RefreshCw, AlertCircle, Wrench,
 import { usePython } from "./usePython";
 import { Spinner } from "./ui/spinner";
 import clsx from "clsx";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { uuidv4 } from "openchad-react/utils";
@@ -162,16 +162,7 @@ const ToolRow = memo(({
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => {
-                addTab({
-                  childrenProps: {
-                    [uuidv4()]: {
-                      icon: "Compass",
-                      title: null,
-                      appname: "main-app",
-                      data: { url: `https://pypi.org/project/${tool.pkg_name}/` }
-                    }
-                  }
-                });
+                openUrl(`https://pypi.org/project/${tool.pkg_name}/`)
                 onCloseDialog()
               }}
               title="Open PyPI Page"
