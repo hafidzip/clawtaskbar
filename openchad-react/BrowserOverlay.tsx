@@ -1,4 +1,4 @@
-import React, { useContext, useRef, useEffect, RefObject } from "react";
+import React, { useContext, useRef, useEffect, RefObject, useState } from "react";
 import { OverlayAppIdContext } from "./utils";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Webview } from "@tauri-apps/api/webview";
@@ -79,7 +79,9 @@ export const BrowserApp = React.memo(function BrowserApp({
     const [setupModel] = useGlobal('setupModel', { initialValue: false })
     const [chatId] = useGlobal<string | null>('chatId', { initialValue: null })
     const [agentId] = useGlobal<string | null>('agentId', { initialValue: null })
-
+    const [fullscreen, setFullscreen] = useState(false);
+    const fullscreenRef = useRef(fullscreen)
+    fullscreenRef.current = fullscreen
 
     const isDialogOpenRef = useRef(chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask)
     isDialogOpenRef.current = chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask
@@ -121,11 +123,21 @@ export const BrowserApp = React.memo(function BrowserApp({
                 webviewRef.current = await Webview.getByLabel(label)
             }
         }
+        // TODO
+        // const checkFullscreen = async (e: Event) => {
+        //     const { detail } = e as CustomEvent;
+        //     if (detail.label === `webview-agent-${id}`) {
+        //         setFullscreen(detail.isFullscreen);
+        //     }
+        // };
+
+        // window.addEventListener('fullscreen_changed', checkFullscreen);
         window.addEventListener('new-webview-created', onCreated)
         return () => {
+            // window.removeEventListener('fullscreen_changed', checkFullscreen);
             window.removeEventListener('new-webview-created', onCreated)
         }
-    }, [id]);
+    }, []);
 
     useEffect(() => {
         if (browserWindowRef.current && webviewRef.current && contentProtectedWindowRef.current) {
@@ -209,10 +221,10 @@ export const BrowserApp = React.memo(function BrowserApp({
             const logicalWinX = winInnerPos.x / scaleFactor;
             const logicalWinY = winInnerPos.y / scaleFactor;
             if (monitorRef.current) {
-                const x = (isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? -monitorRef.current.size.width : Math.round(logicalWinX + rect.left);
-                const y = (isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? -monitorRef.current.size.height : Math.round(logicalWinY + rect.top);
-                const w = (isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? monitorRef.current.size.width : Math.round(rect.width);
-                const h = (isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? monitorRef.current.size.height : Math.round(rect.height);
+                const x = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? (fullscreenRef.current ? 0: -monitorRef.current.size.width) : Math.round(logicalWinX + rect.left);
+                const y = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? (fullscreenRef.current ? 0: -monitorRef.current.size.height) : Math.round(logicalWinY + rect.top);
+                const w = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? monitorRef.current.size.width : Math.round(rect.width);
+                const h = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? monitorRef.current.size.height : Math.round(rect.height);
 
                 if (x === lastRect.x && y === lastRect.y && w === lastRect.w && h === lastRect.h) return;
                 lastRect = { x, y, w, h };
@@ -251,7 +263,7 @@ export const BrowserApp = React.memo(function BrowserApp({
             style={{
                 width,
                 height,
-                opacity: (invisible && !isEditing) || (chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask) ? 0 : opacity,
+                opacity: (contentProtection && !isEditing) || (invisible && !isEditing) || (chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask) ? 0 : opacity,
                 borderRadius: 4,
                 padding: '0.25px',
                 position: 'relative',

@@ -884,6 +884,7 @@ export default function ContainerOverlayApp(
                             y: monitor.position.y,
                             // alwaysOnTop: true,
                             decorations: false,
+                            shadow: false,
                             resizable: false,
                             maximized: true,
                             transparent: true,
@@ -905,6 +906,7 @@ export default function ContainerOverlayApp(
                             y: monitor.position.y,
                             // alwaysOnTop: true,
                             decorations: false,
+                            shadow:false,
                             resizable: false,
                             maximized: true,
                             transparent: true,
@@ -1429,11 +1431,19 @@ export default function ContainerOverlayApp(
             setOpenWithY(true);
         };
 
+        const checkFullscreen = async () => {
+            await contentProtectedWindowRef.current?.setFullscreen(false);
+            await browserWindowRef.current?.setFullscreen(false);
+            await contentProtectedWindowRef.current?.unmaximize();
+            await browserWindowRef.current?.unmaximize();
+        };
+
+        window.addEventListener('fullscreen_changed', checkFullscreen);
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('openChat', onOpenChat);
         window.addEventListener('openAgent', onOpenAgent);
         return () => {
-            window.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('fullscreen_changed', checkFullscreen);
             window.removeEventListener('openChat', onOpenChat);
             window.removeEventListener('openAgent', onOpenAgent);
         }
