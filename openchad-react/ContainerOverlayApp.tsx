@@ -905,7 +905,7 @@ export default function ContainerOverlayApp(
                             y: monitor.position.y,
                             // alwaysOnTop: true,
                             decorations: false,
-                            shadow:false,
+                            shadow: false,
                             resizable: false,
                             maximized: true,
                             transparent: true,
@@ -2158,7 +2158,19 @@ export default function ContainerOverlayApp(
                                     setShowToolsDialog(true);
                                 }
                             },
-                            ...(typeof window !== 'undefined' && !!(window as any).__TAURI__) ? [{
+                            ...(typeof window !== 'undefined' && !!(window as any).__TAURI__ && !llamaCppOrMlxIsInstalled) ? [{
+                                content: <div> Local Models </div>,
+                                shortcut: isInstalling ? <Spinner /> : <div>Install</div>,
+                                children: null,
+                                separator: false,
+                                trigger: async () => {
+                                    if (!isInstalling) {
+                                        setIsInstalling(true);
+                                        await pyInvoke('install_local_backend');
+                                    }
+                                }
+                            }] : [],
+                            ...(typeof window !== 'undefined' && !!(window as any).__TAURI__ && llamaCppOrMlxIsInstalled) ? [{
                                 content: <div> Local Models </div>,
                                 shortcut: <HardDrive size={16} />,
                                 children: null,
