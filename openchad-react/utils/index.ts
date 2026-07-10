@@ -5,6 +5,7 @@ import { Window as TauriWindow } from "@tauri-apps/api/window";
 import { createContext } from "react";
 import type { RefObject } from "react";
 export * from "../utils/utils"
+import { open } from '@tauri-apps/plugin-dialog';
 
 export { default as uuidv4 } from "../utils/uuid"
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -18,6 +19,18 @@ export interface CreateWebviewOptions {
     incognito?: boolean;
     userAgent?: string;
     transparent?: boolean;
+}
+
+export async function selectModel() {
+    const file = await open({
+        multiple: true,
+        directory: false,
+        filters: [{
+            name: 'Model',
+            extensions: (window as any).IS_MACOS ? ['gguf', 'mlx'] : ['gguf']
+        }]
+    });
+    return file;
 }
 
 export const OverlayAppIdContext = createContext('');

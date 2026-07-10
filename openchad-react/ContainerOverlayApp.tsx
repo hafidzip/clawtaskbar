@@ -49,7 +49,7 @@ import { useDatabase, generateIdFromString, type IAgent, AsyncLock } from './ind
 import Chat from './components/chat'
 import AgentDialog from './components/AgentDialog'
 import Agents from './components/Agents'
-import { createWebview, OverlayAppIdContext, sleep, type Model } from './utils'
+import { createWebview, OverlayAppIdContext, selectModel, sleep, type Model } from './utils'
 import { useDatabaseImpl } from './components/useDatabase'
 import { sha256 } from 'js-sha256'
 import TaskBarAgent from './TaskBarAgent'
