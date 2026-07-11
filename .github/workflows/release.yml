@@ -225,9 +225,8 @@ jobs:
           Section: utils
           Priority: optional
           Architecture: ${{ matrix.deb_arch }}
-          Maintainer: OpenBrowser Team <support@openbrowser.app>
-          Description: ClawTaskbar — AI-driven browser overlay
-           An AI-powered browser and taskbar assistant built with OpenChad.
+          Maintainer: ClawTaskbar Team <serigaladankupukupu@gmail.com>
+          Description: Agent that live in your taskbar.
           EOF
 
           # dpkg-deb is pre-installed on all Ubuntu GitHub runners

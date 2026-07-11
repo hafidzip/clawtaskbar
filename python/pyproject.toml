@@ -1,7 +1,7 @@
 [project]
 name = "python"
 version = "0.1.0"
-description = "OpenBrowser - AI-driven Browser built with OpenChad"
+description = "ClawTaskbar - Agent that live in your taskbar."
 readme = "README.md"
 requires-python = ">=3.13"
 

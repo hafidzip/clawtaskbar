@@ -84,7 +84,7 @@
           "url": "https://**"
         },
         {
-          "url": "openbrowserclaw://**"
+          "url": "clawtaskbar://**"
         }
       ]
     },

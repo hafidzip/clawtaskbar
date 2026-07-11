@@ -1,5 +1,5 @@
 ; =============================================================================
-; OpenBrowser — NSIS Installer Script
+; ClawTaskbar — NSIS Installer Script
 ; Usage:  makensis /DAPP_VERSION=1.0.0 scripts\installer.nsi
 ; =============================================================================
 
@@ -7,9 +7,9 @@
   !define APP_VERSION "0.0.0"
 !endif
 
-!define APP_NAME       "OpenBrowser"
-!define APP_EXE        "OpenBrowser.exe"
-!define PUBLISHER      "OpenBrowser"
+!define APP_NAME       "ClawTaskbar"
+!define APP_EXE        "ClawTaskbar.exe"
+!define PUBLISHER      "ClawTaskbar"
 !define INSTALL_DIR    "$PROGRAMFILES64\${APP_NAME}"
 !define UNINSTALL_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 
@@ -22,7 +22,7 @@
 ; NSIS resolves paths relative to the .nsi file location, so !cd .. goes to project root
 !cd ".."
 
-OutFile "OpenBrowser-v${APP_VERSION}-windows-${APP_ARCH}-setup.exe"
+OutFile "ClawTaskbar-v${APP_VERSION}-windows-${APP_ARCH}-setup.exe"
 
 ; ── General settings ──────────────────────────────────────────────────────────
 Name              "${APP_NAME} ${APP_VERSION}"

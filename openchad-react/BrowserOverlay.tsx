@@ -146,10 +146,10 @@ export const BrowserApp = React.memo(function BrowserApp({
                     const escaped = currentCss.replace(/\\/g, '\\\\').replace(/`/g, '\\`');
                     const script = `
 (function() {
-    var style = document.getElementById('__openbrowser_injected_css__');
+    var style = document.getElementById('__clawtaskbar_injected_css__');
     if (!style) {
         style = document.createElement('style');
-        style.id = '__openbrowser_injected_css__';
+        style.id = '__clawtaskbar_injected_css__';
         document.head.appendChild(style);
     }
     style.textContent = \`${escaped}\`;
