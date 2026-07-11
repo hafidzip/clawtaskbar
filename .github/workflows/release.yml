@@ -27,11 +27,11 @@ jobs:
           - os: ubuntu-24.04
             arch: x64
             uv_zip: uv-x86_64-unknown-linux-musl.tar.gz
-            appimage_arch: x86_64
+            deb_arch: amd64
           - os: ubuntu-24.04-arm
             arch: arm64
             uv_zip: uv-aarch64-unknown-linux-musl.tar.gz
-            appimage_arch: aarch64
+            deb_arch: arm64
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -54,7 +54,7 @@ jobs:
         if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file
 
       - name: Build openchad-webview wheel
         run: uv build --wheel ./openchad-webview
@@ -186,43 +186,59 @@ jobs:
           cd Release && zip -r "../ClawTaskbar-${TAG}-macos-${{ matrix.arch }}.zip" . && cd ..
 
       # ─────────────────────────────────────────────────────────────────────────
-      # Linux — AppImage + ZIP
+      # Linux — .deb (Ubuntu/Debian) + ZIP (universal fallback)
       # ─────────────────────────────────────────────────────────────────────────
-      - name: Build AppImage (Linux)
+      - name: Build .deb package (Linux)
         if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          # Download appimagetool (native binary matching the runner's architecture)
-          curl -L -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage
-          chmod +x appimagetool
+          VERSION="${TAG#v}"
+          PKG="clawtaskbar_${VERSION}_${{ matrix.deb_arch }}"
 
-          # Build AppDir — copy Release/ contents into it
-          mkdir -p AppDir
-          cp -r Release/. AppDir/
+          # ── Stage the filesystem layout ─────────────────────────────────────
+          mkdir -p "${PKG}/DEBIAN"
+          mkdir -p "${PKG}/opt/clawtaskbar"
+          mkdir -p "${PKG}/usr/bin"
+          mkdir -p "${PKG}/usr/share/applications"
+          mkdir -p "${PKG}/usr/share/icons/hicolor/256x256/apps"
 
-          # Add required AppImage metadata files
-          cp scripts/AppRun AppDir/AppRun
-          chmod +x AppDir/AppRun
-          cp scripts/ClawTaskbar.desktop AppDir/ClawTaskbar.desktop
+          # Copy all Release/ contents into /opt/clawtaskbar/
+          cp -r Release/. "${PKG}/opt/clawtaskbar/"
+          chmod +x "${PKG}/opt/clawtaskbar/ClawTaskbar"
 
-          # Copy icon (AppImage requires one at root level matching the desktop entry Icon=ClawTaskbar)
+          # Symlink so users can run 'clawtaskbar' from the terminal
+          ln -s /opt/clawtaskbar/ClawTaskbar "${PKG}/usr/bin/clawtaskbar"
+
+          # Desktop entry (registered on install, removed on purge automatically)
+          cp scripts/clawtaskbar.desktop "${PKG}/usr/share/applications/clawtaskbar.desktop"
+
+          # Icon
           if [ -f icons/icon.png ]; then
-            cp icons/icon.png AppDir/ClawTaskbar.png
-          elif [ -f icon.ico ]; then
-            cp icon.ico AppDir/.DirIcon
+            cp icons/icon.png "${PKG}/usr/share/icons/hicolor/256x256/apps/clawtaskbar.png"
           fi
 
-          # Package into AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=${{ matrix.appimage_arch }} ./appimagetool AppDir "ClawTaskbar-${TAG}-linux-${{ matrix.arch }}.AppImage"
+          # ── DEBIAN/control ──────────────────────────────────────────────────
+          cat > "${PKG}/DEBIAN/control" <<EOF
+          Package: clawtaskbar
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: ${{ matrix.deb_arch }}
+          Maintainer: OpenBrowser Team <support@openbrowser.app>
+          Description: ClawTaskbar — AI-driven browser overlay
+           An AI-powered browser and taskbar assistant built with OpenChad.
+          EOF
+
+          # dpkg-deb is pre-installed on all Ubuntu GitHub runners
+          dpkg-deb --build "${PKG}" "ClawTaskbar-${TAG}-linux-${{ matrix.arch }}.deb"
 
       - name: Zip Release contents (Linux)
         if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          # Zip the *contents* of Release/, not the folder itself
+          # ZIP for non-Debian/Ubuntu users (Fedora, Arch, etc.)
           cd Release && zip -r "../ClawTaskbar-${TAG}-linux-${{ matrix.arch }}.zip" . && cd ..
 
       # ─────────────────────────────────────────────────────────────────────────
@@ -237,7 +253,7 @@ jobs:
             ClawTaskbar-*-windows-*.zip
             ClawTaskbar-*-macos-*.dmg
             ClawTaskbar-*-macos-*.zip
-            ClawTaskbar-*-linux-*.AppImage
+            ClawTaskbar-*-linux-*.deb
             ClawTaskbar-*-linux-*.zip
           if-no-files-found: ignore
 
@@ -269,5 +285,5 @@ jobs:
             dist/ClawTaskbar-*-windows-*.zip
             dist/ClawTaskbar-*-macos-*.dmg
             dist/ClawTaskbar-*-macos-*.zip
-            dist/ClawTaskbar-*-linux-*.AppImage
+            dist/ClawTaskbar-*-linux-*.deb
             dist/ClawTaskbar-*-linux-*.zip

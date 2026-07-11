@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=ClawTaskbar
+Exec=/opt/clawtaskbar/ClawTaskbar
+Icon=clawtaskbar
+Type=Application
+Categories=Utility;Network;
+Comment=Agent that live in your taskbar
