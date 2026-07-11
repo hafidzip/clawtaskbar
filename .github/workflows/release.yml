@@ -27,6 +27,11 @@ jobs:
           - os: ubuntu-24.04
             arch: x64
             uv_zip: uv-x86_64-unknown-linux-musl.tar.gz
+            appimage_arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            uv_zip: uv-aarch64-unknown-linux-musl.tar.gz
+            appimage_arch: aarch64
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -46,7 +51,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Linux system build dependencies
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 file
@@ -104,10 +109,10 @@ jobs:
           chmod +x python/uv
 
       - name: Download standalone uv binary into ./python/ (Linux)
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         run: |
           mkdir -p python
-          curl -LsSf https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-musl.tar.gz \
+          curl -LsSf "https://github.com/astral-sh/uv/releases/latest/download/${{ matrix.uv_zip }}" \
             | tar -xz --strip-components=1 -C python
           chmod +x python/uv
 
@@ -146,7 +151,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # Zip the *contents* of Release/, not the folder itself
-          Compress-Archive -Path "Release\*" -DestinationPath "OpenBrowser-$env:TAG-windows-${{ matrix.arch }}.zip"
+          Compress-Archive -Path "Release\*" -DestinationPath "ClawTaskbar-$env:TAG-windows-${{ matrix.arch }}.zip"
 
       # ─────────────────────────────────────────────────────────────────────────
       # macOS — DMG + ZIP
@@ -161,15 +166,15 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # This is a portable folder app (not a .app bundle), so we wrap
-          # Release/ into an OpenBrowser folder for a clean DMG layout.
+          # Release/ into an ClawTaskbar folder for a clean DMG layout.
           # No --app-drop-link since there is no .app to drag to Applications.
           mkdir dmg-source
-          cp -r Release dmg-source/OpenBrowser
+          cp -r Release dmg-source/ClawTaskbar
           create-dmg \
-            --volname "OpenBrowser" \
+            --volname "ClawTaskbar" \
             --window-size 600 400 \
             --icon-size 100 \
-            "OpenBrowser-${TAG}-macos-${{ matrix.arch }}.dmg" \
+            "ClawTaskbar-${TAG}-macos-${{ matrix.arch }}.dmg" \
             dmg-source/
 
       - name: Zip Release contents (macOS)
@@ -178,19 +183,19 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # Zip the *contents* of Release/, not the folder itself
-          cd Release && zip -r "../OpenBrowser-${TAG}-macos-${{ matrix.arch }}.zip" . && cd ..
+          cd Release && zip -r "../ClawTaskbar-${TAG}-macos-${{ matrix.arch }}.zip" . && cd ..
 
       # ─────────────────────────────────────────────────────────────────────────
       # Linux — AppImage + ZIP
       # ─────────────────────────────────────────────────────────────────────────
       - name: Build AppImage (Linux)
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          # Download appimagetool
+          # Download appimagetool (native binary matching the runner's architecture)
           curl -L -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage
           chmod +x appimagetool
 
           # Build AppDir — copy Release/ contents into it
@@ -200,25 +205,25 @@ jobs:
           # Add required AppImage metadata files
           cp scripts/AppRun AppDir/AppRun
           chmod +x AppDir/AppRun
-          cp scripts/openbrowser.desktop AppDir/openbrowser.desktop
+          cp scripts/ClawTaskbar.desktop AppDir/ClawTaskbar.desktop
 
-          # Copy icon (AppImage requires one at root level matching the desktop entry Icon=openbrowser)
+          # Copy icon (AppImage requires one at root level matching the desktop entry Icon=ClawTaskbar)
           if [ -f icons/icon.png ]; then
-            cp icons/icon.png AppDir/openbrowser.png
+            cp icons/icon.png AppDir/ClawTaskbar.png
           elif [ -f icon.ico ]; then
             cp icon.ico AppDir/.DirIcon
           fi
 
           # Package into AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool AppDir "OpenBrowser-${TAG}-linux-${{ matrix.arch }}.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=${{ matrix.appimage_arch }} ./appimagetool AppDir "ClawTaskbar-${TAG}-linux-${{ matrix.arch }}.AppImage"
 
       - name: Zip Release contents (Linux)
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         env:
           TAG: ${{ github.ref_name }}
         run: |
           # Zip the *contents* of Release/, not the folder itself
-          cd Release && zip -r "../OpenBrowser-${TAG}-linux-${{ matrix.arch }}.zip" . && cd ..
+          cd Release && zip -r "../ClawTaskbar-${TAG}-linux-${{ matrix.arch }}.zip" . && cd ..
 
       # ─────────────────────────────────────────────────────────────────────────
       # Upload all built artifacts
@@ -228,16 +233,16 @@ jobs:
         with:
           name: installers-${{ matrix.os }}-${{ matrix.arch }}
           path: |
-            OpenBrowser-*-windows-*-setup.exe
-            OpenBrowser-*-windows-*.zip
-            OpenBrowser-*-macos-*.dmg
-            OpenBrowser-*-macos-*.zip
-            OpenBrowser-*-linux-*.AppImage
-            OpenBrowser-*-linux-*.zip
+            ClawTaskbar-*-windows-*-setup.exe
+            ClawTaskbar-*-windows-*.zip
+            ClawTaskbar-*-macos-*.dmg
+            ClawTaskbar-*-macos-*.zip
+            ClawTaskbar-*-linux-*.AppImage
+            ClawTaskbar-*-linux-*.zip
           if-no-files-found: ignore
 
   # ───────────────────────────────────────────────────────────────────────────
-  # Create GitHub Release and attach all 8 artifacts
+  # Create GitHub Release and attach all 10 artifacts
   # ───────────────────────────────────────────────────────────────────────────
   release:
     name: Publish GitHub Release
@@ -260,9 +265,9 @@ jobs:
           prerelease: false
           generate_release_notes: true
           files: |
-            dist/OpenBrowser-*-windows-*-setup.exe
-            dist/OpenBrowser-*-windows-*.zip
-            dist/OpenBrowser-*-macos-*.dmg
-            dist/OpenBrowser-*-macos-*.zip
-            dist/OpenBrowser-*-linux-*.AppImage
-            dist/OpenBrowser-*-linux-*.zip
+            dist/ClawTaskbar-*-windows-*-setup.exe
+            dist/ClawTaskbar-*-windows-*.zip
+            dist/ClawTaskbar-*-macos-*.dmg
+            dist/ClawTaskbar-*-macos-*.zip
+            dist/ClawTaskbar-*-linux-*.AppImage
+            dist/ClawTaskbar-*-linux-*.zip
