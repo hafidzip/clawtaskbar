@@ -944,39 +944,39 @@ export default function ContainerOverlayApp(
         })()
     }, [appsState])
 
-  usePythonEvent('create_browser', async (data) => {
-    // await AsyncLock.run(async () => {
-      const monitor = await currentMonitor();
-      if (data.label && data.url && data.storage && monitor && mainWindowRef.current && mainWebviewRef.current) {
-        try {
-          await createWebview(
-            data.label,
-            mainWebviewRef.current,
-            {
-              url: data.url,
-              width: monitor.size.width,
-              height: monitor.size.height,
-              x: -monitor.size.width,
-              y: -monitor.size.height,
-              transparent: true,
-              storageName: data.storage,
-            });
-        } catch (e) {
-          console.error(e)
+    usePythonEvent('create_browser', async (data) => {
+        // await AsyncLock.run(async () => {
+        const monitor = await currentMonitor();
+        if (data.label && data.url && data.storage && monitor && mainWebviewRef.current) {
+            try {
+                await createWebview(
+                    data.label,
+                    mainWebviewRef.current,
+                    {
+                        url: data.url,
+                        width: monitor.size.width,
+                        height: monitor.size.height,
+                        x: -monitor.size.width,
+                        y: -monitor.size.height,
+                        transparent: true,
+                        storageName: data.storage,
+                    });
+            } catch (e) {
+                console.error(e)
+            }
         }
-      }
-    // })
-  });
+        // })
+    });
 
-  usePythonEvent('delete_browser', async (data) => {
-    if (data.label) {
-      const webview = await Webview.getByLabel(data.label)
-      if (webview) {
-        console.warn("Browser deleted", webview);
-        await webview.close()
-      }
-    }
-  })
+    usePythonEvent('delete_browser', async (data) => {
+        if (data.label) {
+            const webview = await Webview.getByLabel(data.label)
+            if (webview) {
+                console.warn("Browser deleted", webview);
+                await webview.close()
+            }
+        }
+    })
 
     usePythonEvent('eval', async (data) => {
         if (data.label !== 'main') {
@@ -1455,7 +1455,7 @@ export default function ContainerOverlayApp(
     }
     useEffect(() => {
         (async () => {
-            await checkModel()            
+            await checkModel()
         }
         )()
 
@@ -2034,9 +2034,16 @@ export default function ContainerOverlayApp(
                 }>
                 <div className='flex items-center justify-center gap-2'>
                     <Button
-                        onPointerDown={() => {
-                            setSearchQuery('');
-                            setShowTaskDialog(true);
+                        onPointerDown={async () => {
+                            // setSearchQuery('');
+                            // setShowTaskDialog(true);
+                            console.warn(await pyInvoke("test", {
+                                profile: "webview-agent 1321312321",
+                                url: "https://www.youtube.com",
+                                code: `print("Starting manual test...")
+title = await page.title()
+print("Page Title is: " + title)`
+                            }));
                         }}
                         className='w-fit px-2.5'>
                         <AlarmCheck />

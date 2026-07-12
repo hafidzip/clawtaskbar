@@ -69,6 +69,7 @@ export async function createWebview(
             w = await Webview.getByLabel(createdLabel);
 
             if (w) {
+                window.dispatchEvent(new CustomEvent('update_cdp_ports'))
                 const webview = w;
                 if (url === "about:blank") {
                     setGlobal(`loading-${label}`, false)
@@ -141,7 +142,7 @@ export async function createWebview(
                 })
             }
         }
-        window.dispatchEvent(new CustomEvent('update_cdp_ports'))
+        
         if (!w) throw new Error(`Webview "${label}" not found after creation`);
         return w;
     } catch (e) {
