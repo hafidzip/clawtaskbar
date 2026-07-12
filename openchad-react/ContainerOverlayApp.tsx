@@ -967,13 +967,15 @@ export default function ContainerOverlayApp(
     const [taskInterval, setTaskInterval] = useDatabaseImpl<ScheduleInterval>("taskInterval", { initialValue: 'once' });
 
     // State for the "Add Source" dialog (HTML / MDX / To-Do code editor)
-    const [addSourceType, setAddSourceType] = useState<'html' | 'mdx' | 'todo' | null>(null);
     const [addSourceContent, setAddSourceContent] = useState('');
-    const [editingAppId, setEditingAppId] = useState<string | null>(null);
+
+
+    const [addSourceType, setAddSourceType] = useGlobal<string | null>('add-source-type', { initialValue: null });
+    const [editingAppId, setEditingAppId] = useGlobal<string | null>('overlay-editing-app-id', { initialValue: null });
+    const [editingBrowserId, setEditingBrowserId] = useGlobal<string | null>('browser-editing-app-id', { initialValue: null });
 
     // State for the "Add Browser" dialog
-    const [addBrowserOpen, setAddBrowserOpen] = useState(false);
-    const [editingBrowserId, setEditingBrowserId] = useState<string | null>(null);
+    const [addBrowserOpen, setAddBrowserOpen] = useGlobal<boolean>('add-browser-open', { initialValue: false });
     const [browserWidth, setBrowserWidth] = useState('500');
     const [browserHeight, setBrowserHeight] = useState('500');
     const [browserOpacity, setBrowserOpacity] = useState('1');

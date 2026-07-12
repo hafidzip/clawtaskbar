@@ -71,6 +71,13 @@ export const BrowserApp = React.memo(function BrowserApp({
     const [isContextMenuOpen] = useGlobal('overlay-context-menu-open', { initialValue: false });
     const isContextMenuOpenRef = useRef(isContextMenuOpen)
     isContextMenuOpenRef.current = isContextMenuOpen;
+    const [dialog] = useGlobal<string>("overlay-app-dialog", { initialValue: '' })
+    
+    const [addBrowserOpen] = useGlobal<boolean>('add-browser-open', { initialValue: false });
+    
+    const [addSourceType] = useGlobal<string | null>('add-source-type', { initialValue: null });
+    const [editingAppId] = useGlobal<string | null>('overlay-editing-app-id', { initialValue: null });
+    const [editingBrowserId] = useGlobal<string | null>('browser-editing-app-id', { initialValue: null });
 
     const [showTaskDialog] = useGlobal('showTaskDialog', { initialValue: false })
     const [showMcpDialog] = useGlobal('showMcpDialog', { initialValue: false })
@@ -87,8 +94,8 @@ export const BrowserApp = React.memo(function BrowserApp({
     const fullscreenRef = useRef(fullscreen)
     fullscreenRef.current = fullscreen
 
-    const isDialogOpenRef = useRef(chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask)
-    isDialogOpenRef.current = chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask
+    const isDialogOpenRef = useRef(addBrowserOpen || dialog !== "" || editingBrowserId !== null || addSourceType !== null || editingAppId !== null || chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask)
+    isDialogOpenRef.current = addBrowserOpen || dialog !== "" || editingBrowserId !== null || addSourceType !== null || editingAppId !== null || chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask
 
     const { pyInvoke } = usePython();
 
@@ -141,6 +148,22 @@ export const BrowserApp = React.memo(function BrowserApp({
             const { detail } = event as CustomEvent;
             if (detail.id === id && !webviewRef.current) {
                 webviewRef.current = await Webview.getByLabel(label)
+                const currentCss = cssRef.current;
+                if (currentCss) {
+                    const escaped = currentCss.replace(/\\/g, '\\\\').replace(/`/g, '\\`');
+                    const script = `
+(function() {
+    var style = document.getElementById('__clawtaskbar_injected_css__');
+    if (!style) {
+        style = document.createElement('style');
+        style.id = '__clawtaskbar_injected_css__';
+        document.head.appendChild(style);
+    }
+    style.textContent = \`${escaped}\`;
+})();
+`;
+                    await invoke('eval_in_webview', { label: label, script });
+                }
             }
         }
         const onPageLoaded = async (event: Event) => {
@@ -160,7 +183,7 @@ export const BrowserApp = React.memo(function BrowserApp({
     style.textContent = \`${escaped}\`;
 })();
 `;
-                    await invoke('eval_in_webview', { label: `webview-agent-${id}`, script });
+                    await invoke('eval_in_webview', { label: label, script });
                 }
             }
         }
@@ -264,8 +287,8 @@ export const BrowserApp = React.memo(function BrowserApp({
             const logicalWinX = winInnerPos.x / scaleFactor;
             const logicalWinY = winInnerPos.y / scaleFactor;
             if (monitorRef.current) {
-                const x = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? (fullscreenRef.current ? 0: -monitorRef.current.size.width) : Math.round(logicalWinX + rect.left);
-                const y = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? (fullscreenRef.current ? 0: -monitorRef.current.size.height) : Math.round(logicalWinY + rect.top);
+                const x = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? (fullscreenRef.current ? 0 : -monitorRef.current.size.width) : Math.round(logicalWinX + rect.left);
+                const y = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? (fullscreenRef.current ? 0 : -monitorRef.current.size.height) : Math.round(logicalWinY + rect.top);
                 const w = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? monitorRef.current.size.width : Math.round(rect.width);
                 const h = (fullscreenRef.current || isContextMenuOpenRef.current || isDialogOpenRef.current || (isEditingRef.current ? false : invisibleRef.current)) ? monitorRef.current.size.height : Math.round(rect.height);
 
@@ -306,13 +329,15 @@ export const BrowserApp = React.memo(function BrowserApp({
             style={{
                 width,
                 height,
-                opacity: (contentProtection && !isEditing) || (invisible && !isEditing) || (chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask) ? 0 : opacity,
+                opacity: !isEditing  || (chatId !== null || agentId !== null || (setupModel && isEditing) || showTaskDialog || showMcpDialog || showCredentialsDialog || showLocalModelDialog || showCustomEndpointDialog || showAgentsDialog || showToolsDialog || isCreateTask) ? 0 : opacity,
                 borderRadius: 4,
                 padding: '0.25px',
                 position: 'relative',
                 pointerEvents: invisible ? 'none' : 'auto',
             }}
         >
+            {JSON.stringify(editingAppId)}
+            {typeof editingAppId}
             <div
                 ref={containerRef}
                 style={{
