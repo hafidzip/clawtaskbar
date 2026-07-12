@@ -1301,12 +1301,22 @@ export default function ContainerOverlayApp(
             case 'reset-transform':
                 handleAppUpdate(id, { pos: { x: 0, y: 0 }, scale: 1, rotation: 0 });
                 break;
-            case 'delete':
+            case 'delete': {
+                const appToDelete = appsStateRef.current.find(a => a.id === id);
+                if (appToDelete && appToDelete.browser) {
+                    const label = `webview-agent-${id}`;
+                    Webview.getByLabel(label).then(w => {
+                        if (w) {
+                            w.close().catch(err => console.error("Error closing webview:", err));
+                        }
+                    }).catch(err => console.error("Error getting webview by label:", err));
+                }
                 setAppsState((prev: OverlayApp[]) => prev.filter(a => a.id !== id));
                 if (selectedAppId === id) {
                     setSelectedAppId('');
                 }
                 break;
+            }
             default:
                 if (action.startsWith('trigger-dialog:')) {
                     const dialogName = action.replace('trigger-dialog:', '');

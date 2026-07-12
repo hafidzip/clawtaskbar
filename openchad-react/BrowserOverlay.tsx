@@ -122,6 +122,11 @@ export const BrowserApp = React.memo(function BrowserApp({
         Webview.getByLabel(label).then(w => {
             if (w) webviewRef.current = w;
         }).catch(err => console.error(`[BrowserOverlay] getByLabel(${label}) failed:`, err));
+        return () => {
+            if (webviewRef.current) {
+                webviewRef.current.close().catch(err => console.error("[BrowserOverlay] Error closing webview on unmount:", err));
+            }
+        };
     }, [id]);
 
     useEffect(() => {
