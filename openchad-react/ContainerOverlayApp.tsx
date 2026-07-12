@@ -990,38 +990,6 @@ export default function ContainerOverlayApp(
         appsStateRef.current = appsState;
     }, [appsState]);
 
-    // Undo/Redo history tracking state & refs
-    const pastRef = useRef<OverlayApp[][]>([]);
-    const futureRef = useRef<OverlayApp[][]>([]);
-    const lastStateRef = useRef<OverlayApp[]>(appsState);
-    const isUndoRedoingRef = useRef(false);
-    const [, setCanUndo] = useState(false);
-    const [, setCanRedo] = useState(false);
-
-    const undo = useCallback(() => {
-        if (pastRef.current.length === 0) return;
-        const previous = pastRef.current.pop();
-        if (!previous) return;
-
-        futureRef.current.push(appsStateRef.current);
-        isUndoRedoingRef.current = true;
-        setAppsState(previous);
-        setCanUndo(pastRef.current.length > 0);
-        setCanRedo(true);
-    }, [setAppsState]);
-
-    const redo = useCallback(() => {
-        if (futureRef.current.length === 0) return;
-        const next = futureRef.current.pop();
-        if (!next) return;
-
-        pastRef.current.push(appsStateRef.current);
-        isUndoRedoingRef.current = true;
-        setAppsState(next);
-        setCanUndo(true);
-        setCanRedo(futureRef.current.length > 0);
-    }, [setAppsState]);
-
     const duplicateApp = useCallback((id: string) => {
         const originalApp = appsStateRef.current.find((a: OverlayApp) => a.id === id);
         if (!originalApp) return;
@@ -1039,33 +1007,6 @@ export default function ContainerOverlayApp(
         setAppsState((prev: OverlayApp[]) => [...prev, duplicatedApp]);
         setSelectedAppId(newId);
     }, [setAppsState, setSelectedAppId]);
-
-    useEffect(() => {
-        if (!isEditing) {
-            pastRef.current = [];
-            futureRef.current = [];
-            lastStateRef.current = appsState;
-            setCanUndo(false);
-            setCanRedo(false);
-            return;
-        }
-
-        if (isUndoRedoingRef.current) {
-            isUndoRedoingRef.current = false;
-            lastStateRef.current = appsState;
-            setCanUndo(pastRef.current.length > 0);
-            setCanRedo(futureRef.current.length > 0);
-            return;
-        }
-
-        if (JSON.stringify(lastStateRef.current) !== JSON.stringify(appsState)) {
-            pastRef.current.push(lastStateRef.current);
-            futureRef.current = [];
-            lastStateRef.current = appsState;
-            setCanUndo(true);
-            setCanRedo(false);
-        }
-    }, [appsState, isEditing]);
 
     const closeDialog = () => {
         setAddSourceType(null);
@@ -1310,6 +1251,7 @@ export default function ContainerOverlayApp(
                             w.close().catch(err => console.error("Error closing webview:", err));
                         }
                     }).catch(err => console.error("Error getting webview by label:", err));
+                    pyInvoke("delete_browser_data", { label }).catch(err => console.error("Error delete browser data:", err));
                 }
                 setAppsState((prev: OverlayApp[]) => prev.filter(a => a.id !== id));
                 if (selectedAppId === id) {
@@ -1397,20 +1339,7 @@ export default function ContainerOverlayApp(
                 }
             }
 
-            if (isEditing) {
-                const isUndo = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey;
-                const isRedo =
-                    ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') ||
-                    ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && e.shiftKey);
 
-                if (isUndo) {
-                    e.preventDefault();
-                    undo();
-                } else if (isRedo) {
-                    e.preventDefault();
-                    redo();
-                }
-            }
         };
 
         const handleClick = (e: MouseEvent) => {
@@ -1452,7 +1381,7 @@ export default function ContainerOverlayApp(
             window.removeEventListener('openChat', onOpenChat);
             window.removeEventListener('openAgent', onOpenAgent);
         }
-    }, [mounted, isEditing, selectedAppId, handleMenuAction, undo, redo, duplicateApp, dialog]);
+    }, [mounted, isEditing, selectedAppId, handleMenuAction, duplicateApp, dialog]);
 
 
     useEffect(() => {
