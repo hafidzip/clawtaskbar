@@ -703,6 +703,9 @@ export default function ContainerOverlayApp(
     ];
 
     const { pyInvoke } = usePython();
+    const pyInvokeRef = useRef(pyInvoke)
+    pyInvokeRef.current = pyInvoke
+    
     const { settings, updateSetting } = useSettings();
     const [mounted, setMounted] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -1344,6 +1347,20 @@ export default function ContainerOverlayApp(
         })()
     }, [])
 
+    const updateCdpPorts = async () => {
+        try {
+            allRef.current = await getAllWebviews();
+            const cdp_ports = await invoke('get_cdp_ports');
+            if (pyInvokeRef.current) {
+                await pyInvokeRef.current("update_cdp_ports", {
+                    cdp_ports
+                })
+            }
+        } catch (e) {
+            console.error(e)
+        }
+    }
+
     useEffect(() => {
         if (!mounted) return;
 
@@ -1409,11 +1426,13 @@ export default function ContainerOverlayApp(
             await browserWindowRef.current?.unmaximize();
         };
 
+        window.addEventListener('update_cdp_ports', updateCdpPorts);
         window.addEventListener('fullscreen_changed', checkFullscreen);
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('openChat', onOpenChat);
         window.addEventListener('openAgent', onOpenAgent);
         return () => {
+            window.removeEventListener('update_cdp_ports', updateCdpPorts);
             window.removeEventListener('fullscreen_changed', checkFullscreen);
             window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('openChat', onOpenChat);
@@ -1901,7 +1920,7 @@ export default function ContainerOverlayApp(
                                         <>
                                             <ContextMenuItem
                                                 className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center gap-2"
-                                                onSelect={() => navigator.clipboard.writeText(selectedAppId)}
+                                                onSelect={() => navigator.clipboard.writeText(`webview-agent-${selectedAppId}`)}
                                             >
                                                 Copy Browser ID <Copy size={14} />
                                             </ContextMenuItem>
@@ -2038,7 +2057,7 @@ export default function ContainerOverlayApp(
                             // setSearchQuery('');
                             // setShowTaskDialog(true);
                             console.warn(await pyInvoke("test", {
-                                profile: "webview-agent 1321312321",
+                                profile: "webview-agent-1321312321",
                                 url: "https://www.youtube.com",
                                 code: `print("Starting manual test...")
 title = await page.title()
