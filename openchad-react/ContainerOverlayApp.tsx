@@ -1249,9 +1249,11 @@ export default function ContainerOverlayApp(
                     Webview.getByLabel(label).then(w => {
                         if (w) {
                             w.close().catch(err => console.error("Error closing webview:", err));
+                            setTimeout(() => {
+                                pyInvoke("delete_browser_data", { label }).catch(err => console.error("Error delete browser data:", err));
+                            }, 2000)
                         }
                     }).catch(err => console.error("Error getting webview by label:", err));
-                    pyInvoke("delete_browser_data", { label }).catch(err => console.error("Error delete browser data:", err));
                 }
                 setAppsState((prev: OverlayApp[]) => prev.filter(a => a.id !== id));
                 if (selectedAppId === id) {
