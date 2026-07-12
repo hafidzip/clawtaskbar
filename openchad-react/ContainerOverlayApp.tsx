@@ -15,7 +15,6 @@ import {
 const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI__;
 
 import { getAllWebviews, getCurrentWebview, Webview } from '@tauri-apps/api/webview'
-import { getCurrentWebviewWindow, WebviewWindow } from '@tauri-apps/api/webviewWindow'
 
 import { register, unregister, isRegistered } from "@tauri-apps/plugin-global-shortcut"
 import { getCurrentWindow, cursorPosition, currentMonitor, Window as TauriWindow } from '@tauri-apps/api/window';
@@ -734,7 +733,6 @@ export default function ContainerOverlayApp(
     const allRef = useRef<Webview[] | null>(null)
     const contentProtectedWindowRef = useRef<TauriWindow | null>(null);
     const browserWindowRef = useRef<TauriWindow | null>(null);
-    const backgroundWindowRef = useRef<TauriWindow | null>(null);
     const mainWindowRef = useRef<TauriWindow | null>(null)
     const mainWebviewRef = useRef<Webview | null>(null)
     const monitorRef = useRef<Monitor | null>(null)
@@ -946,26 +944,39 @@ export default function ContainerOverlayApp(
         })()
     }, [appsState])
 
-    usePythonEvent('create_browser', async (data) => {
-        await AsyncLock.run(async () => {
-            if (!monitorRef.current) monitorRef.current = await currentMonitor();
+  usePythonEvent('create_browser', async (data) => {
+    // await AsyncLock.run(async () => {
+      const monitor = await currentMonitor();
+      if (data.label && data.url && data.storage && monitor && mainWindowRef.current && mainWebviewRef.current) {
+        try {
+          await createWebview(
+            data.label,
+            mainWebviewRef.current,
+            {
+              url: data.url,
+              width: monitor.size.width,
+              height: monitor.size.height,
+              x: -monitor.size.width,
+              y: -monitor.size.height,
+              transparent: true,
+              storageName: data.storage,
+            });
+        } catch (e) {
+          console.error(e)
+        }
+      }
+    // })
+  });
 
-            if (data.label && data.url && data.storage && monitorRef.current) {
-                await createWebview(
-                    data.label,
-                    "background",
-                    {
-                        url: data.url,
-                        width: monitorRef.current.size.width,
-                        height: monitorRef.current.size.height,
-                        x: -monitorRef.current.size.width,
-                        y: -monitorRef.current.size.height,
-                        transparent: true,
-                        storageName: data.storage
-                    });
-            }
-        })
-    });
+  usePythonEvent('delete_browser', async (data) => {
+    if (data.label) {
+      const webview = await Webview.getByLabel(data.label)
+      if (webview) {
+        console.warn("Browser deleted", webview);
+        await webview.close()
+      }
+    }
+  })
 
     usePythonEvent('eval', async (data) => {
         if (data.label !== 'main') {
@@ -1444,33 +1455,7 @@ export default function ContainerOverlayApp(
     }
     useEffect(() => {
         (async () => {
-            await checkModel()
-            try {
-                const monitor = await currentMonitor();
-                if (!backgroundWindowRef.current && monitor) {
-                    backgroundWindowRef.current = new TauriWindow(
-                        "background",
-                        {
-                            parent: await getCurrentWindow(),
-                            width: monitor.size.width,
-                            height: monitor.size.height,
-                            x: monitor.position.x,
-                            y: monitor.position.y,
-                            decorations: false,
-                            shadow: false,
-                            resizable: false,
-                            maximized: true,
-                            transparent: true,
-                            skipTaskbar: true,
-                            contentProtected: true,
-                        }
-                    )
-                    await sleep(250);
-                    await backgroundWindowRef.current.setIgnoreCursorEvents(true);
-                }
-            } catch (err) {
-                console.error("Error:", err);
-            }
+            await checkModel()            
         }
         )()
 
