@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, memo } from "react";
+import React, { useState, useEffect, useCallback, memo } from "react";
 import { FolderOpen, Trash2, Package, HardDrive, RefreshCw, AlertCircle, Wrench, Plus, Link2, Search } from "lucide-react";
 import { usePython } from "./usePython";
 import { Spinner } from "./ui/spinner";
@@ -233,7 +233,7 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
       const res = await pyInvoke<{ success: boolean; error?: string }>("tools/upgrade", {
         pkg_name: tool.pkg_name,
         tool: tool.name,
-      }) as { success: boolean; error?: string };
+      }, 120_000) as { success: boolean; error?: string };
       if (res?.success) {
         toast.success(`Successfully updated ${tool.pkg_name}`);
         await fetchTools();
@@ -253,8 +253,8 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
     setInstallError(null);
   }, []);
 
-  const handleInstall = useCallback(async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleInstall = useCallback(async (e?: React.FormEvent | React.MouseEvent | React.KeyboardEvent) => {
+    if (e) e.preventDefault();
     const pkg = installPkg.trim();
     if (!pkg) return;
     setInstalling(true);
@@ -262,7 +262,7 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
     try {
       const res = await pyInvoke<{ success: boolean; error?: string; tools?: ToolEntry[] }>("tools/install", {
         pkg_name: pkg,
-      }) as { success: boolean; error?: string; tools?: ToolEntry[] };
+      }, 120_000) as { success: boolean; error?: string; tools?: ToolEntry[] };
       if (res?.success) {
         toast.success(`Installed ${pkg}`);
         resetInstallForm();
@@ -286,8 +286,13 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
   }, [installPkg, pyInvoke, fetchTools, resetInstallForm]);
 
   const handleInstallKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') resetInstallForm();
-  }, [resetInstallForm]);
+    if (e.key === 'Escape') {
+      resetInstallForm();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      handleInstall(e);
+    }
+  }, [resetInstallForm, handleInstall]);
 
   useEffect(() => {
     if (isOpen) fetchTools();
@@ -314,7 +319,7 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
       const res = await pyInvoke<{ success: boolean; error?: string }>("tools/uninstall", {
         pkg_name: target.pkg_name,
         tool: target.name,
-      }) as { success: boolean; error?: string };
+      }, 120_000) as { success: boolean; error?: string };
       if (res?.success) {
         toast.success(`Uninstalled ${target.pkg_name}`);
         setTools((prev) => prev.filter((t) => t.name !== target.name));
@@ -371,14 +376,17 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
 
       {/* Inline install form — mirrors Agents add form */}
       {isAdding && (
-        <form onSubmit={handleInstall} className="w-[97.5%] mx-auto px-2 py-2 flex flex-col gap-2 border-t border-accent/10">
+        <div className="w-[97.5%] mx-auto px-2 py-2 flex flex-col gap-2 border-t border-accent/10">
           <div className="flex flex-col gap-1">
             <label className="text-xs text-muted-foreground font-medium">Package name</label>
             <input
               type="text"
               placeholder="PyPi Tool's Package Name (e.g. greetingtool)"
               value={installPkg}
-              onChange={(e) => { setInstallPkg(e.target.value); setInstallError(null); }}
+              onChange={(e) => { 
+                setInstallPkg(e.target.value); 
+                setInstallError(null); 
+              }}
               onKeyDown={handleInstallKeyDown}
               disabled={installing}
               className={clsx(
@@ -411,7 +419,10 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
               Cancel
             </button>
             <button
-              type="submit"
+              type="button"
+              onClick={(e) => {
+                handleInstall(e);
+              }}
               className="flex items-center gap-1.5 px-3 py-1 text-xs rounded bg-accent text-accent-foreground hover:bg-accent/90 transition-colors disabled:opacity-50"
               disabled={installing || !installPkg.trim()}
             >
@@ -419,7 +430,7 @@ export default function Tools({ isOpen }: { isOpen: boolean }) {
               {installing ? "Installing…" : "Install"}
             </button>
           </div>
-        </form>
+        </div>
       )}
 
       {/* Tool list */}
