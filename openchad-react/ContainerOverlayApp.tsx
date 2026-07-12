@@ -1251,7 +1251,7 @@ export default function ContainerOverlayApp(
                             w.close().catch(err => console.error("Error closing webview:", err));
                             setTimeout(() => {
                                 pyInvoke("delete_browser_data", { label }).catch(err => console.error("Error delete browser data:", err));
-                            }, 2000)
+                            }, 5000)
                         }
                     }).catch(err => console.error("Error getting webview by label:", err));
                 }
@@ -1380,6 +1380,7 @@ export default function ContainerOverlayApp(
         window.addEventListener('openAgent', onOpenAgent);
         return () => {
             window.removeEventListener('fullscreen_changed', checkFullscreen);
+            window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('openChat', onOpenChat);
             window.removeEventListener('openAgent', onOpenAgent);
         }
