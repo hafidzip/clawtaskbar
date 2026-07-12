@@ -1,8 +1,8 @@
-import React, { useContext, useRef, useEffect, RefObject, useState } from "react";
+import React, { useContext, useRef, useEffect, type RefObject, useState } from "react";
 import { OverlayAppIdContext } from "./utils";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Webview } from "@tauri-apps/api/webview";
-import { currentMonitor, getCurrentWindow, Monitor, Window as TauriWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow, type Monitor, Window as TauriWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { useGlobal } from "./components/useGlobal";
 import { usePython } from "./components/usePython";
