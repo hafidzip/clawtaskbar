@@ -734,6 +734,7 @@ export default function ContainerOverlayApp(
     const allRef = useRef<Webview[] | null>(null)
     const contentProtectedWindowRef = useRef<TauriWindow | null>(null);
     const browserWindowRef = useRef<TauriWindow | null>(null);
+    const backgroundWindowRef = useRef<TauriWindow | null>(null);
     const mainWindowRef = useRef<TauriWindow | null>(null)
     const mainWebviewRef = useRef<Webview | null>(null)
     const monitorRef = useRef<Monitor | null>(null)
@@ -944,6 +945,26 @@ export default function ContainerOverlayApp(
             })
         })()
     }, [appsState])
+
+    usePythonEvent('create_browser', async (data) => {
+        await AsyncLock.run(async () => {
+            if (!monitorRef.current) monitorRef.current = await currentMonitor();
+
+            if (data.label && data.url && monitorRef.current) {
+                await createWebview(
+                    data.label,
+                    "background",
+                    {
+                        url: data.url,
+                        width: monitorRef.current.size.width,
+                        height: monitorRef.current.size.height,
+                        x: -monitorRef.current.size.width,
+                        y: -monitorRef.current.size.height,
+                        transparent: true,
+                    });
+            }
+        })
+    });
 
     usePythonEvent('eval', async (data) => {
         if (data.label !== 'main') {
@@ -1421,7 +1442,37 @@ export default function ContainerOverlayApp(
         setSetupModel(false);
     }
     useEffect(() => {
-        (async () => await checkModel())()
+        (async () => {
+            await checkModel()
+            try {
+                const monitor = await currentMonitor();
+                if (!backgroundWindowRef.current && monitor) {
+                    backgroundWindowRef.current = new TauriWindow(
+                        "background",
+                        {
+                            parent: await getCurrentWindow(),
+                            width: monitor.size.width,
+                            height: monitor.size.height,
+                            x: monitor.position.x,
+                            y: monitor.position.y,
+                            decorations: false,
+                            shadow: false,
+                            resizable: false,
+                            maximized: true,
+                            transparent: true,
+                            skipTaskbar: true,
+                            contentProtected: true,
+                        }
+                    )
+                    await sleep(250);
+                    await backgroundWindowRef.current.setIgnoreCursorEvents(true);
+                }
+            } catch (err) {
+                console.error("Error:", err);
+            }
+        }
+        )()
+
         hideSplashScreen();
     },
         [])
@@ -1497,6 +1548,8 @@ export default function ContainerOverlayApp(
                             setShowToolsDialog(false);
                         })
                     }
+
+
 
                     if (!(await isRegistered("CmdOrCtrl+Shift+T"))) {
                         await register("CmdOrCtrl+Shift+T", async () => {

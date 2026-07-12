@@ -41,7 +41,7 @@ export const OverlayAppIdContext = createContext('');
  */
 export async function createWebview(
     label: string,
-    main: Webview,
+    main: Webview | string,
     options: CreateWebviewOptions = {}
 ): Promise<Webview | undefined> {
     await AsyncLock.acquire();
@@ -52,7 +52,7 @@ export async function createWebview(
             console.warn("Creating webview :", label, "with options :", options)
             const createdLabel = await invoke<string>('create_webview', {
                 args: {
-                    parentLabel: main.label,
+                    parentLabel: typeof main === 'string' ? main : main.label,
                     label,
                     url: "about:blank",
                     x: options.x ?? 0,
@@ -139,7 +139,6 @@ export async function createWebview(
                 })
             }
         }
-
         window.dispatchEvent(new CustomEvent('update_cdp_ports'))
         if (!w) throw new Error(`Webview "${label}" not found after creation`);
         return w;
