@@ -950,7 +950,7 @@ export default function ContainerOverlayApp(
         await AsyncLock.run(async () => {
             if (!monitorRef.current) monitorRef.current = await currentMonitor();
 
-            if (data.label && data.url && monitorRef.current) {
+            if (data.label && data.url && data.storage && monitorRef.current) {
                 await createWebview(
                     data.label,
                     "background",
@@ -961,6 +961,7 @@ export default function ContainerOverlayApp(
                         x: -monitorRef.current.size.width,
                         y: -monitorRef.current.size.height,
                         transparent: true,
+                        storageName: data.storage
                     });
             }
         })

@@ -19,6 +19,7 @@ export interface CreateWebviewOptions {
     incognito?: boolean;
     userAgent?: string;
     transparent?: boolean;
+    storageName?: string;
 }
 
 export async function selectModel() {
@@ -62,6 +63,7 @@ export async function createWebview(
                     incognito: options.incognito,
                     userAgent: options.userAgent,
                     transparent: options.transparent,
+                    storageName: options.storageName,
                 },
             });
             w = await Webview.getByLabel(createdLabel);
