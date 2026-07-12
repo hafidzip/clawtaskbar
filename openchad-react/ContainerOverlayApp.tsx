@@ -2054,15 +2054,8 @@ export default function ContainerOverlayApp(
                 <div className='flex items-center justify-center gap-2'>
                     <Button
                         onPointerDown={async () => {
-                            // setSearchQuery('');
-                            // setShowTaskDialog(true);
-                            console.warn(await pyInvoke("test", {
-                                profile: "webview-agent-1321312321",
-                                url: "https://www.youtube.com",
-                                code: `print("Starting manual test...")
-title = await page.title()
-print("Page Title is: " + title)`
-                            }));
+                            setSearchQuery('');
+                            setShowTaskDialog(true);
                         }}
                         className='w-fit px-2.5'>
                         <AlarmCheck />
