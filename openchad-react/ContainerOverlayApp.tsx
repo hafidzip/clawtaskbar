@@ -34,7 +34,7 @@ import CustomEndpoint from './components/customendpoint'
 import McpServers from './components/mcp'
 import { useGlobal } from './components/useGlobal'
 import { Button, Spinner } from './ui'
-import { AlarmCheck, Check, Code, Drama, GitBranch, Globe, HardDrive, Key, ListTodo, Plus, Search, Settings, X, Info, Wrench } from 'lucide-react'
+import { AlarmCheck, Check, Code, Drama, GitBranch, Globe, HardDrive, Key, ListTodo, Plus, Search, Settings, X, Info, Wrench, Copy } from 'lucide-react'
 import clsx from 'clsx'
 import { Dropdown } from './components/dropdown'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -1858,6 +1858,16 @@ export default function ContainerOverlayApp(
                         <ContextMenuContent className="w-48 bg-zinc-950/95 border border-zinc-800 text-zinc-300 font-sans backdrop-blur-md">
                             {selectedApp ? (
                                 <>
+                                    {(selectedApp.browser) && (
+                                        <>
+                                            <ContextMenuItem
+                                                className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center gap-2"
+                                                onSelect={() => navigator.clipboard.writeText(selectedAppId)}
+                                            >
+                                                Copy Browser ID <Copy size={14} />
+                                            </ContextMenuItem>
+                                        </>
+                                    )}
                                     {(selectedApp.html || selectedApp.browser || selectedApp.todo) && (
                                         <>
                                             <ContextMenuItem
@@ -1891,6 +1901,7 @@ export default function ContainerOverlayApp(
                                             {(selectedApp.dialogEvent && selectedApp.dialogLabel) && <ContextMenuSeparator className="bg-zinc-800" />}
                                         </>
                                     )}
+
                                     {(selectedApp.dialogEvent && selectedApp.dialogLabel) && (
                                         <>
                                             <ContextMenuItem
