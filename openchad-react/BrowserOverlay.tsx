@@ -336,8 +336,6 @@ export const BrowserApp = React.memo(function BrowserApp({
                 pointerEvents: invisible ? 'none' : 'auto',
             }}
         >
-            {JSON.stringify(editingAppId)}
-            {typeof editingAppId}
             <div
                 ref={containerRef}
                 style={{
