@@ -1481,6 +1481,14 @@ export default function ContainerOverlayApp(
         (async () => {
             await checkModel()
             await startTask()
+            if (!(await isRegistered("CmdOrCtrl+Shift+I"))) {
+                await register([
+                    "CmdOrCtrl+Shift+I",
+                    "CmdOrCtrl+Alt+Shift+I"
+                ], async () => {
+
+                })
+            }
         }
         )()
         hideSplashScreen();
@@ -1675,6 +1683,19 @@ export default function ContainerOverlayApp(
     useEffect(() => {
         if (mounted) {
             document.documentElement.className = "dark"
+            const blockContextMenu = (e: MouseEvent) => {
+                const target = e.target as HTMLElement;
+                const isEditable =
+                    target instanceof HTMLInputElement ||
+                    target instanceof HTMLTextAreaElement ||
+                    !!target.closest('[contenteditable]');   // catches nested contenteditable too
+                if (!isEditable) e.preventDefault();
+            };
+
+            document.addEventListener('contextmenu', blockContextMenu);
+            return () => {
+                document.removeEventListener('contextmenu', blockContextMenu);
+            }
         }
     }, [mounted])
 
