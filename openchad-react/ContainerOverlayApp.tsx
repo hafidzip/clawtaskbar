@@ -58,6 +58,10 @@ import { createTodoListApp, normalizeTodoListMarkdown } from './TodoListApp'
 import { createBrowserApp, BrowserApp } from './BrowserOverlay'
 import { invoke } from '@tauri-apps/api/core'
 import Tools from './components/Tools'
+import { Editor, type OnMount } from "monaco";
+import type * as Monaco from 'monaco-editor';
+import { Toaster } from "./components/ui/sonner";
+
 
 
 export type OverlayApp = {
@@ -731,6 +735,24 @@ export default function ContainerOverlayApp(
     const [isInstalling, setIsInstalling] = useGlobal('isInstalling', { initialValue: false });
     const [appsState, setAppsState] = useGlobal<OverlayApp[]>("overlay-apps", { initialValue: [] });
     const [isLoaded, setIsLoaded] = useState(false);
+    const [showCodeDialog, setShowCodeDialog] = useGlobal('showCodeDialog', { initialValue: false });
+
+    const [codeLanguage] = useGlobal('codeLanguage', { initialValue: "text" });
+    const [prevCode, setPrevCode] = useGlobal('prevCode', { initialValue: "" });
+    const [code, setCode] = useGlobal('code', { initialValue: "" });
+    const [codeId] = useGlobal('codeId', { initialValue: "" });
+    const [isSaved, setIsSaved] = useState(false);
+
+    const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+    const lastCodeUpdateRef = useRef<number>(0);
+    const codeUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const codeIdRef = useRef(codeId);
+    codeIdRef.current = codeId;
+
+    const handleMount: OnMount = (editor) => {
+        editorRef.current = editor;
+    };
+
     const composerRef = useRef<HTMLTextAreaElement>(null);
 
     const allRef = useRef<Webview[] | null>(null)
@@ -1450,7 +1472,48 @@ export default function ContainerOverlayApp(
         return () => window.removeEventListener("click", handler);
     }, []);
 
+    useEffect(() => {
+        const onCodeUpdate = (e: Event) => {
+            const data = (e as CustomEvent).detail;
+            const editor = editorRef.current;
+            if (data.codeId === codeIdRef.current && data.code && editor) {
+                const now = Date.now();
+                const elapsed = now - lastCodeUpdateRef.current;
+
+                const applyUpdate = () => {
+                    lastCodeUpdateRef.current = Date.now();
+                    setCode(data.code);
+                    setPrevCode(data.code);
+                    const lineCount = editor.getModel()?.getLineCount() ?? 0;
+                    editor.revealLine(lineCount, 1);
+                };
+
+                if (elapsed >= 1000) {
+                    if (codeUpdateTimerRef.current) {
+                        clearTimeout(codeUpdateTimerRef.current);
+                        codeUpdateTimerRef.current = null;
+                    }
+                    applyUpdate();
+                } else {
+                    if (codeUpdateTimerRef.current) {
+                        clearTimeout(codeUpdateTimerRef.current);
+                    }
+                    codeUpdateTimerRef.current = setTimeout(applyUpdate, 1000 - elapsed);
+                }
+            }
+        };
+        document.addEventListener('code-block-update', onCodeUpdate);
+        return () => {
+            document.removeEventListener('code-block-update', onCodeUpdate);
+            if (codeUpdateTimerRef.current) {
+                clearTimeout(codeUpdateTimerRef.current);
+                codeUpdateTimerRef.current = null;
+            }
+        };
+    }, []);
+
     const checkModel = async () => {
+
         const res: any = await pyInvoke<{ data?: Record<string, unknown> }>('file', {
             command: "read",
             filename: "config.json",
@@ -2794,6 +2857,97 @@ export default function ContainerOverlayApp(
             </DialogUI>
             }
 
+            <Toaster
+                theme="dark"
+                position="bottom-right"
+                style={{ '--toast-z-index': '2147483647' } as React.CSSProperties}
+            />
+
+            <DialogUI open={showCodeDialog} onOpenChange={setShowCodeDialog}>
+                <DialogContent
+                    onKeyDown={(e) => {
+                        if (e.key.toLowerCase() === 's' && e.ctrlKey && editorRef.current && codeId.startsWith('editable')) {
+                            const c = editorRef.current.getValue();
+                            setPrevCode(c);
+                            setIsSaved(true);
+                            setTimeout(() => setIsSaved(false), 2000);
+                            window.dispatchEvent(new CustomEvent('code-block-saved', {
+                                detail: { codeId, code: c }
+                            }));
+                        }
+                    }}
+                    onEscapeKeyDown={(event) => {
+                        event.preventDefault();
+                    }}
+                    className="max-w-[90vw] w-[90vw] h-[90vh] flex flex-col pb-4"
+                >
+                    <DialogHeader>
+                        <DialogTitle></DialogTitle>
+                    </DialogHeader>
+                    <div className="p-4 w-full h-full overflow-auto rounded-lg flex flex-col">
+                        {codeId.startsWith('editable') && (
+                            <div className='absolute left-6 top-6 z-10'>
+                                <div
+                                    onClick={() => {
+                                        if (!editorRef.current) return;
+                                        const c = editorRef.current.getValue();
+                                        setPrevCode(c);
+                                        setIsSaved(true);
+                                        setTimeout(() => setIsSaved(false), 2000);
+                                        window.dispatchEvent(new CustomEvent('code-block-saved', {
+                                            detail: { codeId, code: c }
+                                        }));
+                                    }}
+                                    className='flex items-center gap-2 cursor-pointer pointer-events-auto select-none overflow-hidden'
+                                >
+                                    <AnimatePresence mode='wait' initial={false}>
+                                        {isSaved ? (
+                                            <motion.div
+                                                key='saved'
+                                                className='flex items-center gap-2'
+                                                initial={{ opacity: 0, y: 6 }}
+                                                animate={{ opacity: 1, y: 0 }}
+                                                exit={{ opacity: 0, y: -6 }}
+                                                transition={{ duration: 0.18 }}
+                                            >
+                                                <Check className='w-3.5 h-3.5 text-green-400' strokeWidth={2.5} />
+                                                <span className='text-green-400 text-sm font-medium'>Saved</span>
+                                            </motion.div>
+                                        ) : (
+                                            <motion.div
+                                                key='unsaved'
+                                                className='flex items-center gap-2 transition-all'
+                                                initial={{ opacity: 0, y: 6 }}
+                                                animate={{ opacity: prevCode === code ? 0 : 1, y: 0 }}
+                                                exit={{ opacity: 0, y: -6 }}
+                                                transition={{ duration: 0.18 }}
+                                            >
+                                                <div className='w-3 h-3 rounded-full bg-accent' />
+                                                <span className='text-gray-500 dark:text-gray-400 text-sm'>Unsaved</span>
+                                            </motion.div>
+                                        )}
+                                    </AnimatePresence>
+                                </div>
+                            </div>
+                        )}
+                        <Editor
+                            onChange={(v) => {
+                                if (codeId.startsWith('editable')) setCode(v || "");
+                            }}
+                            onMount={handleMount}
+                            className="w-full flex-1 font-mono border pt-2"
+                            theme="vs-dark"
+                            language={codeLanguage}
+                            options={{
+                                scrollBeyondLastLine: false,
+                                mouseWheelZoom: true,
+                                wordWrap: 'on',
+                            }}
+                            value={prevCode}
+                        />
+                    </div>
+                </DialogContent>
+            </DialogUI>
 
         </div>
     )

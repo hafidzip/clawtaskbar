@@ -1,1 +1,1 @@
-**ALWAYS** use `create_image` tool if user explicitly ask for image generation.
+**ALWAYS** use `create_image` tool if user explicitly ask for image generation. OK SIAP
