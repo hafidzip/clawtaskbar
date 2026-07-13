@@ -986,6 +986,7 @@ export default function ContainerOverlayApp(
                         transparent: true,
                         storageName: data.storage,
                     });
+                await invoke('set_webview_muted', { label: data.label, muted: true })
             } catch (e) {
                 console.error(e)
             }
@@ -2050,7 +2051,7 @@ export default function ContainerOverlayApp(
                                                         }}
                                                     >
                                                         <span>Mute</span>
-                                                        <Volume2 size={14}/>
+                                                        <Volume2 size={14} />
                                                     </ContextMenuItem>
                                                     <ContextMenuItem
                                                         className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center justify-between"
