@@ -2046,7 +2046,7 @@ export default function ContainerOverlayApp(
                                                     <ContextMenuItem
                                                         className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center justify-between"
                                                         onSelect={async () => {
-                                                            
+                                                            await invoke('set_webview_muted', { label: `webview-agent-${selectedAppId}`, muted: true })
                                                         }}
                                                     >
                                                         <span>Mute</span>
@@ -2055,7 +2055,7 @@ export default function ContainerOverlayApp(
                                                     <ContextMenuItem
                                                         className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center justify-between"
                                                         onSelect={async () => {
-
+                                                            await invoke('set_webview_muted', { label: `webview-agent-${selectedAppId}`, muted: false })
                                                         }}
                                                     >
                                                         <span>Unmute</span>
