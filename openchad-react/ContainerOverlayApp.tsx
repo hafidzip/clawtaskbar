@@ -33,7 +33,7 @@ import CustomEndpoint from './components/customendpoint'
 import McpServers from './components/mcp'
 import { useGlobal } from './components/useGlobal'
 import { Button, Spinner } from './ui'
-import { AlarmCheck, Check, Code, Drama, GitBranch, Globe, HardDrive, Key, ListTodo, Plus, Search, Settings, X, Info, Wrench, Copy } from 'lucide-react'
+import { AlarmCheck, Check, Code, Drama, GitBranch, Globe, HardDrive, Key, ListTodo, Plus, Search, Settings, X, Info, Wrench, Copy, Volume2, VolumeX } from 'lucide-react'
 import clsx from 'clsx'
 import { Dropdown } from './components/dropdown'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -2042,6 +2042,24 @@ export default function ContainerOverlayApp(
                                                         <span className="text-xs text-muted-foreground font-medium">
                                                             {selectedApp.browser.invisible ? 'ON' : 'OFF'}
                                                         </span>
+                                                    </ContextMenuItem>
+                                                    <ContextMenuItem
+                                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center justify-between"
+                                                        onSelect={async () => {
+                                                            
+                                                        }}
+                                                    >
+                                                        <span>Mute</span>
+                                                        <Volume2 size={14}/>
+                                                    </ContextMenuItem>
+                                                    <ContextMenuItem
+                                                        className="cursor-pointer focus:bg-zinc-850 focus:text-white flex items-center justify-between"
+                                                        onSelect={async () => {
+
+                                                        }}
+                                                    >
+                                                        <span>Unmute</span>
+                                                        <VolumeX size={14} />
                                                     </ContextMenuItem>
                                                 </>
                                             )}
