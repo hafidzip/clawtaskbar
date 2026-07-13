@@ -705,7 +705,7 @@ export default function ContainerOverlayApp(
     const { pyInvoke } = usePython();
     const pyInvokeRef = useRef(pyInvoke)
     pyInvokeRef.current = pyInvoke
-    
+
     const { settings, updateSetting } = useSettings();
     const [mounted, setMounted] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -1472,12 +1472,17 @@ export default function ContainerOverlayApp(
         }
         setSetupModel(false);
     }
+
+    const startTask = async () => {
+        await pyInvoke<{ data?: Record<string, unknown> }>('start');
+    }
+
     useEffect(() => {
         (async () => {
             await checkModel()
+            await startTask()
         }
         )()
-
         hideSplashScreen();
     },
         [])
