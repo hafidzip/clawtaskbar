@@ -430,6 +430,7 @@ class PipelineBase:
                         f"- Current Date & Time: `{now_str}`\n"
                         f"- Current Node: `{current_agent_id if self.attempt > 0 else 'root'}`\n"
                         f"- Current Python Version: `{sys.version.split()[0]}`\n"
+                        f"- Current Working Directory: `{os.environ.get("OPENCHAD_PROJECT_DIR", os.path.abspath(__file__))}`\n"
                     )
                     _main_py_block = (
                         "# ./main.py\n\n"
@@ -818,6 +819,7 @@ class PipelineBase:
                         f"\n\n## Environment\n"
                         f"- OS Information: {os_info}\n"
                         f"- Current Date & Time: {now_str}"
+                        f"- Current Working Directory: `{os.environ.get("OPENCHAD_PROJECT_DIR", os.path.abspath(__file__))}`\n"
                         f"\n\n---\n\n"
                         f"# Agents Tree Structure: \n ```text\n{object_to_text_tree(current_agent_id, agent_node)}\n```\n"
                         f"\n\n---\n\n"

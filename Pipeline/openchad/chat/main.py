@@ -1358,6 +1358,7 @@ class Chat(PipelineBase):
                 f"- Current Date & Time: `{now_str}`\n"
                 f"- Current Node: `{node_id}`\n"
                 f"- Current Python Version: `{sys.version.split()[0]}`\n"
+                f"- Current Working Directory: `{os.environ.get("OPENCHAD_PROJECT_DIR", os.path.abspath(__file__))}`\n"
             )
             _main_py_block = (
                 "# ./main.py\n\n"
@@ -1690,6 +1691,7 @@ class Chat(PipelineBase):
                 f"\n\n## Environment\n"
                 f"- OS Information: {os_info}\n"
                 f"- Current Date & Time: {now_str}\n"
+                f"- Current Working Directory: `{os.environ.get("OPENCHAD_PROJECT_DIR", os.path.abspath(__file__))}`\n"
                 f"\n\n---\n\n"
                 f"# Agents Tree Structure: \n ```text\n{agent_tree_structure}\n``` \n"
                 f"\n\n---\n\n"

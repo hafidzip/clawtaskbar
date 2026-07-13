@@ -12,6 +12,8 @@ dependencies = [
     "llama-cpp-python>=0.3.33",
     "browsertool>=0.1.1",
     "controlbrowsertool>=0.1.1",
+    "chromadb>=1.5.9",
+    "duckdb>=1.5.4",
 ]
 
 [tool.uv.sources]
