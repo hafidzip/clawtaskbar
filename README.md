@@ -24,11 +24,11 @@ The following system-wide shortcuts are registered to control the overlay and ac
 
 | Shortcut | Action | Description |
 | :--- | :--- | :--- |
-| **`Cmd/Ctrl + Shift + E`** | Toggle Chat/Edit Mode | Shows or hides the input/editor overlay. |
+| **`Cmd/Ctrl + Shift + E`** | Edit Mode | Enter edit mode. |
 | **`Cmd/Ctrl + Shift + T`** | Create Task | Opens the task creation panel. |
-| **`Cmd/Ctrl + Shift + H`** | Task Scheduler / History | Opens the task scheduler and history panel. |
-| **`Cmd/Ctrl + Shift + G`** | Agent Manager | Opens the Agent Tree / agents configuration dialog. |
-| **`Esc`** | Hide Overlay / Close Dialogs | Closes any open dialogs, panels, or overlays. |
+| **`Cmd/Ctrl + Shift + H`** | Task Scheduler | Opens the task scheduler panel. |
+| **`Cmd/Ctrl + Shift + G`** | Agent Manager | Opens the Agents dialog. |
+| **`Esc`** | Hide Overlay / Close Dialogs | Closes any open dialogs, panels. |
 
 ---
 
