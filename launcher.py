@@ -97,44 +97,79 @@ def main():
 
     log_path = Path(base_path) / "openchad.log"
 
+    with open(log_path, "ab") as _lf:
+        _lf.write(f"[launcher] starting openchad from {base_path}\n".encode())
+
     # Determine uv binary based on OS
 
     uv_binary = "uv.exe" if is_windows else "uv"
     uv_path = os.path.join(base_path, "python", uv_binary)
     python_dir = os.path.join(base_path, "python")
-    # Determine bundled python path
+
+    # Determine bundled python path (inside .venv, created by uv sync on first run)
     if is_windows:
         python_runtime = os.path.join(base_path, "python", ".venv", "Scripts", "python.exe")
-        pythonw_runtime = os.path.join(base_path, "python", ".venv", "Scripts", "pythonw.exe")
     else:
         python_runtime = os.path.join(base_path, "python", ".venv", "bin", "python3")
-        pythonw_runtime = python_runtime
-    # Verify python runtime exists
+
+    # ── Step 1: uv sync (only if .venv is not found) ───────────────────────────
+    venv_dir = os.path.join(base_path, "python", ".venv")
+    
+    if not os.path.exists(venv_dir):
+        # On first run the .venv does not exist yet — uv sync creates it.
+        # We tell uv which Python version to use (it will download it if needed).
+        sync_env = os.environ.copy()
+        sync_env["UV_PYTHON"] = "3.13"
+        sync_env["UV_PYTHON_AUTO_INSTALL"] = "1"   # allow uv to fetch Python on fresh installs
+
+
+        sync_cmd = [uv_path, "sync", "--directory", "python"]
+        try:
+            subprocess.run(
+                sync_cmd,
+                cwd=base_path,
+                env=sync_env,
+                capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW if is_windows else 0,
+            )
+        except Exception as e:
+            print(f"Warning: uv sync failed: {e}", file=sys.stderr)
+
+    remove_uninstalled_from_pyproject(python_runtime, python_dir)
+    # ── Step 2: verify venv was created ───────────────────────────────────────
     if not os.path.exists(python_runtime):
         print(f"Error: Python runtime not found at {python_runtime}")
         sys.exit(1)
-    # Set environment variables for uv to use bundled python
+
+    # ── Step 3: run the app ───────────────────────────────────────────────────
     env = os.environ.copy()
-    env["UV_PYTHON"] = python_runtime
-    env["UV_PYTHON_AUTO_INSTALL"] = "0"
-    # Remove optional packages from pyproject.toml if not installed, BEFORE uv sync.
-    remove_uninstalled_from_pyproject(python_runtime, python_dir)
+    env["UV_PYTHON"] = python_runtime       # pin to the exact venv python
+    env["UV_PYTHON_AUTO_INSTALL"] = "0"     # no further downloads needed
 
-    # Run uv sync first to ensure dependencies are fully synchronized windowlessly
-    sync_cmd = [uv_path, "sync", "--directory", "python"]
-    try:
-        subprocess.run(
-            sync_cmd,
-            cwd=base_path,
-            env=env,
-            capture_output=True,
-            creationflags=subprocess.CREATE_NO_WINDOW if is_windows else 0,
-        )
-    except Exception as e:
-        print(f"Warning: uv sync failed: {e}", file=sys.stderr)
+    # ── check if essential directories exist, if not create empty ones ───
+    dirs_to_check = [
+        "Backend",
+        "ModelProvider",
+        "Pipeline",
+        "Tools",
+        "python",
+        "Settings",
+        "frontend",
+        "icons",
+        "capabilities",
+        "Extensions",
+        "SKILLS"
+    ]
+    for d in dirs_to_check:
+        dir_path = os.path.join(base_path, d)
+        if not os.path.exists(dir_path):
+            try:
+                os.makedirs(dir_path, exist_ok=True)
+            except Exception as e:
+                print(f"[launcher] Warning: failed to create empty directory {dir_path}: {e}")
 
-    # Command to run: pythonw python/main.py (fully windowless on Windows)
-    cmd = [pythonw_runtime, "python/main.py"]
+    # Command to run: python python/main.py (windowless via CREATE_NO_WINDOW flag)
+    cmd = [python_runtime, "python/main.py"]
     try:
         with open(log_path, "wb") as log_file:
             process = subprocess.Popen(

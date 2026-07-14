@@ -27,11 +27,11 @@ jobs:
           - os: ubuntu-24.04
             arch: x64
             uv_zip: uv-x86_64-unknown-linux-musl.tar.gz
-            appimage_arch: x86_64
+            deb_arch: amd64
           - os: ubuntu-24.04-arm
             arch: arm64
             uv_zip: uv-aarch64-unknown-linux-musl.tar.gz
-            appimage_arch: aarch64
+            deb_arch: arm64
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -53,6 +53,15 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Install OpenSSL (Windows ARM64)
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $vcpkgPath = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:\vcpkg" }
+          & "$vcpkgPath\vcpkg.exe" install openssl:arm64-windows-static-md
+          "VCPKG_ROOT=$vcpkgPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VCPKGRS_TRIPLET=arm64-windows-static-md" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install Linux system build dependencies
         if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
@@ -120,18 +129,27 @@ jobs:
             | tar -xz --strip-components=1 -C python
           chmod +x python/uv
 
-      - name: Install OpenSSL (Windows ARM64)
-        if: matrix.os == 'windows-11-arm'
-        shell: pwsh
-        run: |
-          vcpkg install openssl:arm64-windows
-          echo "OPENSSL_DIR=$env:VCPKG_INSTALLATION_ROOT\installed\arm64-windows" >> $env:GITHUB_ENV
-
-      - name: Sync Python environment
-        run: uv sync --directory ./python
-
       - name: Install Node dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm install --prefix openchad-react
+          npm install --prefix monaco
+
+      - name: Generate icon.icns from icon.png (macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          mkdir -p icon.iconset
+          sips -z 16   16   icons/icon.png --out icon.iconset/icon_16x16.png
+          sips -z 32   32   icons/icon.png --out icon.iconset/icon_16x16@2x.png
+          sips -z 32   32   icons/icon.png --out icon.iconset/icon_32x32.png
+          sips -z 64   64   icons/icon.png --out icon.iconset/icon_32x32@2x.png
+          sips -z 128  128  icons/icon.png --out icon.iconset/icon_128x128.png
+          sips -z 256  256  icons/icon.png --out icon.iconset/icon_128x128@2x.png
+          sips -z 256  256  icons/icon.png --out icon.iconset/icon_256x256.png
+          sips -z 512  512  icons/icon.png --out icon.iconset/icon_256x256@2x.png
+          sips -z 512  512  icons/icon.png --out icon.iconset/icon_512x512.png
+          sips -z 1024 1024 icons/icon.png --out icon.iconset/icon_512x512@2x.png
+          iconutil -c icns icon.iconset -o icon.icns
 
       - name: Build
         run: npm run build
@@ -152,6 +170,8 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          # choco install doesn't refresh the current session's PATH, so add it explicitly
+          $env:PATH = "C:\Program Files (x86)\NSIS;$env:PATH"
           $version = $env:TAG -replace '^v', ''
           makensis /DAPP_VERSION=$version /DAPP_ARCH=${{ matrix.arch }} scripts/installer.nsi
 
@@ -197,36 +217,52 @@ jobs:
           cd Release && zip -r "../ClawTaskbar-${TAG}-macos-${{ matrix.arch }}.zip" . && cd ..
 
       # ─────────────────────────────────────────────────────────────────────────
-      # Linux — AppImage + ZIP
+      # Linux — .deb + ZIP
       # ─────────────────────────────────────────────────────────────────────────
-      - name: Build AppImage (Linux)
+      - name: Build .deb package (Linux)
         if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          # Download appimagetool (native binary matching the runner's architecture)
-          curl -L -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage
-          chmod +x appimagetool
+          VERSION=${TAG#v}
+          PKG="ClawTaskbar_${VERSION}_${{ matrix.deb_arch }}"
 
-          # Build AppDir — copy Release/ contents into it
-          mkdir -p AppDir
-          cp -r Release/. AppDir/
+          # --- deb directory tree ---
+          mkdir -p "${PKG}/DEBIAN"
+          mkdir -p "${PKG}/opt/ClawTaskbar"
+          mkdir -p "${PKG}/usr/share/applications"
+          mkdir -p "${PKG}/usr/share/icons/hicolor/256x256/apps"
 
-          # Add required AppImage metadata files
-          cp scripts/AppRun AppDir/AppRun
-          chmod +x AppDir/AppRun
-          cp scripts/ClawTaskbar.desktop AppDir/ClawTaskbar.desktop
+          # Copy Release/ contents into /opt/ClawTaskbar
+          cp -r Release/. "${PKG}/opt/ClawTaskbar/"
+          chmod +x "${PKG}/opt/ClawTaskbar/ClawTaskbar" 2>/dev/null || true
 
-          # Copy icon (AppImage requires one at root level matching the desktop entry Icon=ClawTaskbar)
+          # Desktop entry
+          cat > "${PKG}/usr/share/applications/ClawTaskbar.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=ClawTaskbar
+          Exec=/opt/ClawTaskbar/ClawTaskbar
+          Icon=ClawTaskbar
+          Type=Application
+          Categories=Network;WebBrowser;
+          EOF
+
+          # Icon
           if [ -f icons/icon.png ]; then
-            cp icons/icon.png AppDir/ClawTaskbar.png
-          elif [ -f icon.ico ]; then
-            cp icon.ico AppDir/.DirIcon
+            cp icons/icon.png "${PKG}/usr/share/icons/hicolor/256x256/apps/ClawTaskbar.png"
           fi
 
-          # Package into AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=${{ matrix.appimage_arch }} ./appimagetool AppDir "ClawTaskbar-${TAG}-linux-${{ matrix.arch }}.AppImage"
+          # DEBIAN/control
+          cat > "${PKG}/DEBIAN/control" <<EOF
+          Package: ClawTaskbar
+          Version: ${VERSION}
+          Architecture: ${{ matrix.deb_arch }}
+          Maintainer: ClawTaskbar <noreply@ClawTaskbar.app>
+          Description: ClawTaskbar — AI-driven browser built with OpenChad
+          EOF
+
+          # Build the .deb
+          dpkg-deb --build "${PKG}" "ClawTaskbar-${TAG}-linux-${{ matrix.arch }}.deb"
 
       - name: Zip Release contents (Linux)
         if: matrix.os == 'ubuntu-24.04' || matrix.os == 'ubuntu-24.04-arm'
@@ -248,7 +284,7 @@ jobs:
             ClawTaskbar-*-windows-*.zip
             ClawTaskbar-*-macos-*.dmg
             ClawTaskbar-*-macos-*.zip
-            ClawTaskbar-*-linux-*.AppImage
+            ClawTaskbar-*-linux-*.deb
             ClawTaskbar-*-linux-*.zip
           if-no-files-found: ignore
 
@@ -280,5 +316,5 @@ jobs:
             dist/ClawTaskbar-*-windows-*.zip
             dist/ClawTaskbar-*-macos-*.dmg
             dist/ClawTaskbar-*-macos-*.zip
-            dist/ClawTaskbar-*-linux-*.AppImage
+            dist/ClawTaskbar-*-linux-*.deb
             dist/ClawTaskbar-*-linux-*.zip

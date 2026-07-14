@@ -6,14 +6,15 @@
   "scripts": {
     "dev": "python scripts/pre_sync.py && uv sync --directory ./python && node scripts/dev.mjs",
     "pre": "uv build ./openchadpy && uv sync ./python",
-    "build": "npm run build:ui && tsc -b && vite build && uv build ./openchadpy && node scripts/build.mjs",
-    "build:ui": "vite build --config vite.config.ts",
+    "build": "npm run removeduplicate && npm run build:ui && tsc -b && uv build ./openchadpy && node scripts/build.mjs",
+    "build:ui": "cross-env NODE_OPTIONS=--max-old-space-size=4096 vite build --config vite.config.ts",
+    "build:openchad-react": "npm run build --prefix openchad-react",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "removeduplicate": "node -e \"const fs = require('fs'); const p = 'openchad-react/node_modules/@tauri-apps'; if (fs.existsSync(p)) { fs.rmSync(p, { recursive: true, force: true }); console.log('Cleaned up duplicate @tauri-apps from openchad-react/node_modules') }\""
   },
   "dependencies": {
     "@monaco-editor/loader": "^1.7.0",
-    "@pixi/react": "^8.0.5",
     "@tailwindcss/vite": "^4.1.17",
     "@tauri-apps/api": "^2.9.1",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
@@ -21,13 +22,11 @@
     "@tauri-apps/plugin-fs": "^2.5.1",
     "@tauri-apps/plugin-global-shortcut": "^2.3.2",
     "@tauri-apps/plugin-opener": "^2.5.2",
-    "bitecs": "^0.4.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.555.0",
     "monaco-editor": "^0.55.1",
     "motion": "^12.42.2",
-    "pixi.js": "^8.19.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "sonner": "^2.0.7",
@@ -37,6 +36,7 @@
     "tauri-plugin-pytauri-api": "^0.8.0"
   },
   "devDependencies": {
+    "cross-env": "^10.1.0",
     "@tailwindcss/forms": "^0.5.10",
     "@types/node": "^20.19.25",
     "@types/react": "^19.2.7",
@@ -51,6 +51,16 @@
     "vite": "^7.2.6",
     "vite-plugin-splash-screen": "^0.2.2",
     "vite-tsconfig-paths": "^6.1.1"
+  },
+  "overrides": {
+    "@types/react": "$@types/react",
+    "@types/react-dom": "$@types/react-dom",
+    "@tauri-apps/api": "$@tauri-apps/api",
+    "@tauri-apps/plugin-clipboard-manager": "$@tauri-apps/plugin-clipboard-manager",
+    "@tauri-apps/plugin-dialog": "$@tauri-apps/plugin-dialog",
+    "@tauri-apps/plugin-fs": "$@tauri-apps/plugin-fs",
+    "@tauri-apps/plugin-global-shortcut": "$@tauri-apps/plugin-global-shortcut",
+    "@tauri-apps/plugin-opener": "$@tauri-apps/plugin-opener"
   },
   "engines": {
     "node": ">=18.17.0"
