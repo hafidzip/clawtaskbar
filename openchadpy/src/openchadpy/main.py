@@ -288,7 +288,7 @@ port = find_available_port("127.0.0.1", 2048)
 DEV_MODE = os.getenv("DEV_MODE", "false").lower() == "true"
 VITE_PORT = os.getenv("VITE_PORT", "3000")
 APP_NAME = os.getenv("APP_NAME", "openchad")
-base_url = f"http://localhost:{(VITE_PORT if DEV_MODE else str(port))}"
+base_url = f"localhost:{(VITE_PORT if DEV_MODE else str(port))}"
 
 def get_plugin_dirs():
     """Return absolute paths for all plugin and data directories."""
@@ -2803,8 +2803,8 @@ def main() -> int:
     os.environ["BASE_URL"] = base_url
     logger.info("[STEP 1] BASE_URL set to: %s", base_url)
 
-    frontend_dist = f"http://localhost:{VITE_PORT}"
-    tauri_config = {"build": {"frontendDist": frontend_dist}} if DEV_MODE else "./frontend"
+    frontend_dist = f"http://localhost:{VITE_PORT}" if DEV_MODE else "./frontend"
+    tauri_config = {"build": {"frontendDist": frontend_dist}}
 
     # ── Step 2: Resolve builder/context factories ─────────────────────────────
     logger.info("[STEP 2] Resolving builder_factory and context_factory ...")

@@ -32,7 +32,15 @@ function copyDirSync(src, dest) {
     if (entry.isDirectory()) {
       copyDirSync(srcPath, destPath);
     } else {
-      fs.copyFileSync(srcPath, destPath);
+      try {
+        fs.copyFileSync(srcPath, destPath);
+      } catch (err) {
+        if (err.code === 'EBUSY' || err.code === 'EACCES' || err.code === 'EPERM') {
+          warn(`Skipped copying busy/locked file: ${srcPath} -> ${destPath} (${err.code})`);
+        } else {
+          throw err;
+        }
+      }
     }
   }
 }
@@ -122,6 +130,7 @@ const pyinstallerCmd = [
   uvBin,
   ...uvArgs,
   "--onefile",
+  "--noconsole",
   `--name "${name}"`,
   iconFlag,
   `--distpath "${RELEASE_DIR}"`,
@@ -146,7 +155,8 @@ const DIRS_TO_COPY = [
   "frontend",
   "icons",
   "capabilities",
-  "Extensions"
+  "Extensions", 
+  "SKILLS"
 ];
 
 log("Copying project directories into Release/ …");
