@@ -18,6 +18,20 @@ An agent that lives in your taskbar (OpenBrowser Claw overlay version).
 [![Download](https://github.com/hafidzip/clawtaskbar/blob/main/images/download.png?raw=true)](https://github.com/hafidzip/clawtaskbar/releases/latest)
 ---
 
+## Keyboard Shortcuts
+
+The following system-wide shortcuts are registered to control the overlay and access different features of Claw Taskbar:
+
+| Shortcut | Action | Description |
+| :--- | :--- | :--- |
+| **`Cmd/Ctrl + Shift + E`** | Toggle Chat/Edit Mode | Shows or hides the input/editor overlay. |
+| **`Cmd/Ctrl + Shift + T`** | Create Task | Opens the task creation panel. |
+| **`Cmd/Ctrl + Shift + H`** | Task Scheduler / History | Opens the task scheduler and history panel. |
+| **`Cmd/Ctrl + Shift + G`** | Agent Manager | Opens the Agent Tree / agents configuration dialog. |
+| **`Esc`** | Hide Overlay / Close Dialogs | Closes any open dialogs, panels, or overlays. |
+
+---
+
 ### Browser as Overlay with Customize CSS
 <img alt="" src="https://github.com/hafidzip/clawtaskbar/blob/main/images/0.png?raw=true"/>
 <img alt="" src="https://github.com/hafidzip/clawtaskbar/blob/main/images/1.png?raw=true"/>

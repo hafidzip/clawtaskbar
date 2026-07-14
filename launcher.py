@@ -128,6 +128,7 @@ def main():
                 cwd=base_path,
                 env=sync_env,
                 capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW if is_windows else 0,
             )
             if result.returncode != 0:
                 print(f"Warning: uv sync was closed or failed with return code {result.returncode}.", file=sys.stderr)
