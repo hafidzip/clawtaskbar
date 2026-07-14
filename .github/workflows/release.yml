@@ -120,6 +120,13 @@ jobs:
             | tar -xz --strip-components=1 -C python
           chmod +x python/uv
 
+      - name: Install OpenSSL (Windows ARM64)
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          vcpkg install openssl:arm64-windows
+          echo "OPENSSL_DIR=$env:VCPKG_INSTALLATION_ROOT\installed\arm64-windows" >> $env:GITHUB_ENV
+
       - name: Sync Python environment
         run: uv sync --directory ./python
 
