@@ -11,6 +11,7 @@ import {
     ContextMenuSeparator,
     ContextMenuTrigger,
 } from "./components/ui/context-menu"
+import { TrayIcon } from '@tauri-apps/api/tray';
 
 const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI__;
 
@@ -1543,8 +1544,43 @@ export default function ContainerOverlayApp(
 
     useEffect(() => {
         (async () => {
-            await checkModel()
-            await startTask()
+            if (!(window as any).__startup__) {
+                (window as any).__startup__ = true
+                await checkModel()
+                await startTask()
+                const options = {
+                    action: (event: any) => {
+                        switch (event.type) {
+                            case 'Click':
+                                console.log(
+                                    `mouse ${event.button} button pressed, state: ${event.buttonState}`
+                                );
+                                break;
+                            case 'DoubleClick':
+                                console.log(`mouse ${event.button} button pressed`);
+                                break;
+                            case 'Enter':
+                                console.log(
+                                    `mouse hovered tray at ${event.rect.position.x}, ${event.rect.position.y}`
+                                );
+                                break;
+                            case 'Move':
+                                console.log(
+                                    `mouse moved on tray at ${event.rect.position.x}, ${event.rect.position.y}`
+                                );
+                                break;
+                            case 'Leave':
+                                console.log(
+                                    `mouse left tray at ${event.rect.position.x}, ${event.rect.position.y}`
+                                );
+                                break;
+                        }
+                    },
+                };
+
+                const tray = await TrayIcon.new(options);
+            }
+
             if (!(await isRegistered("CmdOrCtrl+Shift+I"))) {
                 await register([
                     "CmdOrCtrl+Shift+I",

@@ -13,6 +13,7 @@
 ; 1. Changed to $LOCALAPPDATA
 !define INSTALL_DIR    "$LOCALAPPDATA\${APP_NAME}"
 !define UNINSTALL_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
+!define STARTUP_KEY    "Software\Microsoft\Windows\CurrentVersion\Run"
 
 !ifndef APP_ARCH
   !define APP_ARCH     "x64"
@@ -96,6 +97,7 @@ Section "Install"
   WriteRegStr   HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify"        1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair"        1
+  WriteRegStr   HKCU "${STARTUP_KEY}" "${APP_NAME}" '"$INSTDIR\${APP_EXE}"'
 SectionEnd
 
 ; ── Uninstall section ─────────────────────────────────────────────────────────
@@ -117,4 +119,5 @@ Section "Uninstall"
   ; 4c. Remove registry entries from HKCU
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   DeleteRegKey HKCU "Software\${APP_NAME}"
+  DeleteRegValue HKCU "${STARTUP_KEY}" "${APP_NAME}"
 SectionEnd

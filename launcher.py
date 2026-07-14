@@ -113,9 +113,7 @@ def main():
         python_runtime = os.path.join(base_path, "python", ".venv", "bin", "python3")
 
     # ── Step 1: uv sync (only if .venv is not found) ───────────────────────────
-    venv_dir = os.path.join(base_path, "python", ".venv")
-    
-    if not os.path.exists(venv_dir):
+    if not os.path.exists(python_runtime):
         # On first run the .venv does not exist yet — uv sync creates it.
         # We tell uv which Python version to use (it will download it if needed).
         sync_env = os.environ.copy()
@@ -125,15 +123,21 @@ def main():
 
         sync_cmd = [uv_path, "sync", "--directory", "python"]
         try:
-            subprocess.run(
+            result = subprocess.run(
                 sync_cmd,
                 cwd=base_path,
                 env=sync_env,
                 capture_output=True,
-                creationflags=subprocess.CREATE_NO_WINDOW if is_windows else 0,
             )
+            if result.returncode != 0:
+                print(f"Warning: uv sync was closed or failed with return code {result.returncode}.", file=sys.stderr)
+                sys.exit(result.returncode)
+        except KeyboardInterrupt:
+            print("uv sync was interrupted by the user. Exiting.", file=sys.stderr)
+            sys.exit(130)
         except Exception as e:
             print(f"Warning: uv sync failed: {e}", file=sys.stderr)
+            sys.exit(1)
 
     remove_uninstalled_from_pyproject(python_runtime, python_dir)
     # ── Step 2: verify venv was created ───────────────────────────────────────

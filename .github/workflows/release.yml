@@ -154,6 +154,13 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Bundle macOS autostart helpers into Release
+        if: matrix.os == 'macos-latest'
+        run: |
+          cp scripts/install-macos.sh   Release/install-macos.sh
+          cp scripts/uninstall-macos.sh Release/uninstall-macos.sh
+          chmod +x Release/install-macos.sh Release/uninstall-macos.sh
+
       # ─────────────────────────────────────────────────────────────────────────
       # Windows — NSIS installer + ZIP
       # ─────────────────────────────────────────────────────────────────────────
@@ -246,6 +253,12 @@ jobs:
           Type=Application
           Categories=Network;WebBrowser;
           EOF
+
+          # Autostart entry — placed in /etc/xdg/autostart so the DE launches
+          # ClawTaskbar automatically on login for all users.
+          mkdir -p "${PKG}/etc/xdg/autostart"
+          cp "${PKG}/usr/share/applications/ClawTaskbar.desktop" \
+             "${PKG}/etc/xdg/autostart/ClawTaskbar.desktop"
 
           # Icon
           if [ -f icons/icon.png ]; then
