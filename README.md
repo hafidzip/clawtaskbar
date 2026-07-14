@@ -32,7 +32,7 @@ The following system-wide shortcuts are registered to control the overlay and ac
 
 ---
 
-### Browser as Overlay with Customize CSS
+### Browser as Overlay with Customizable CSS
 <img alt="" src="https://github.com/hafidzip/clawtaskbar/blob/main/images/0.png?raw=true"/>
 <img alt="" src="https://github.com/hafidzip/clawtaskbar/blob/main/images/1.png?raw=true"/>
 
