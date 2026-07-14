@@ -62,6 +62,7 @@ import Tools from './components/Tools'
 import { Editor, type OnMount } from "monaco";
 import type * as Monaco from 'monaco-editor';
 import { Toaster } from "./components/ui/sonner";
+import { toast } from 'sonner'
 
 
 
@@ -1542,37 +1543,32 @@ export default function ContainerOverlayApp(
         await pyInvoke<{ data?: Record<string, unknown> }>('start');
     }
 
+    function base64ToUint8Array(base64: string): Uint8Array {
+        const clean = base64.includes(',') ? base64.split(',')[1] : base64;
+
+        if (typeof (Uint8Array as any).fromBase64 === 'function') {
+            return (Uint8Array as any).fromBase64(clean);
+        }
+
+        const binary = atob(clean);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+    }
+
     useEffect(() => {
         (async () => {
             if (!(window as any).__startup__) {
                 (window as any).__startup__ = true
                 await checkModel()
                 await startTask()
+                toast("ClawTaskbar Ready")
                 const options = {
+                    icon: base64ToUint8Array("AAABAAEAICAAAAEAIACoEAAAFgAAACgAAAAgAAAAQAAAAAEAIAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8CAgL/AQEB/wEBAf8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8CAgL/AgIC/wAAAP8AAAD/AAAA/wICAv8DAwP/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AQEB/wMDA/8DAwP/Li4u/yEhIf8BAQH/AAAA/wEBAf8BAQH/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wICAv8AAAD/kpKS/6urq/9dXV3/v7+//+Pj4//W1tb/eXl5/wAAAP8CAgL/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8CAgL/AAAA/zc3N//+/v7//////9bW1v96enr/enp6/7W1tf/t7e3/HR0d/wAAAP8CAgL/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wQEBP8AAAD/j4+P///////4+Pj//v7+///////k5OT/uLi4//7+/v+jo6P/AAAA/wUFBf8BAQH/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AgIC/wAAAP+6urr/vLy8//v7+//9/f3//Pz8///////+/v7//////3t7e/8AAAD/AgIC/wEBAf8EBAT/AgIC/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8CAgL/AAAA/8PDw/+EhIT/4+Pj///////+/v7//f39//////+Kior/iIiI/25ubv8pKSn/AwMD/wAAAP8AAAD/AwMD/wICAv8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wQEBP8AAAD/oKCg/4yMjP+bm5v///////r6+v//////yMjI/4CAgP///////f39//f39//b29v/jY2N/x8fH/8AAAD/AgIC/wMDA/8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AgIC/wAAAP8xMTH/2NjY/0JCQv/Hx8f//f39///////Q0ND/lJSU///////4+Pj/2dnZ/7q6uv/Z2dn//////6qqqv8WFhb/AAAA/wMDA/8CAgL/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AgIC/wAAAP+IiIj/09PT/6qqqv/g4OD//////7a2tv+Kior///////v7+///////8PDw/6enp/91dXX/0dHR//7+/v9ra2v/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AgIC/wAAAP8YGBj/fX19/5ycnP+jo6P/cXFx/+/v7////////v7+//7+/v/+/v7//////+jo6P9oaGj/a2tr//r6+v+7u7v/Hh4e/wAAAP8CAgL/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8BAQH/AAAA/xYWFv/g4OD/z8/P/6qqqv/u7u7///////7+/v/////////////////8/Pz//f39//////+cnJz/mZmZ//////9hYWH/AAAA/wYGBv8CAgL/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wICAv8AAAD/Ly8v///////8/Pz///////39/f/+/v7//////////////////v7+///////m5ub/5+fn////////////1NTU/2lpaf9dXV3/AAAA/wICAv8CAgL/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AQEB/wAAAP8JCQn/39/f/8DAwP/w8PD///////////////////////////////////////r6+v+dnZ3/xMTE//b29v9nZ2f/z8/P//////+urq7/FBQU/wAAAP8DAwP/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/BAQE/wAAAP+AgID/zs7O/4+Pj///////+/v7///////////////////////+/v7///////n5+f8uLi7/SEhI/9HR0f//////9vb2///////f39//Li4u/wAAAP8DAwP/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8BAQH/AAAA/wcHB//a2tr/cHBw/6urq///////+vr6//////////////////z8/P//////ubm5/21tbf+MjIz///////z8/P///////Pz8///////r6+v/LS0t/wAAAP8CAgL/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8DAwP/AAAA/0VFRf/u7u7/Li4u/8zMzP//////+vr6//7+/v///////v7+///////BwcH/6Ojo/4CAgP/e3t7/aWlp/5KSkv/q6ur////////////a2tr/ExMT/wAAAP8BAQH/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8EBAT/AAAA/4ODg//MzMz/FxcX/9TU1P///////f39//z8/P/8/Pz///////j4+P//////gYGB/6CgoP++vr7/nJyc/21tbf+ioqL//f39//////+ZmZn/AAAA/wMDA/8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8DAwP/AAAA/62trf/BwcH/DAwM/319ff/t7e3///////39/f/+/v7//f39///////x8fH/MjIy/woKCv9MTEz/4uLi/7i4uP+Wlpb//f39//7+/v8xMTH/AAAA/wICAv8AAAD/AAAA/wAAAP8AAAD/AAAA/wAAAP8AAAD/AAAA/wEBAf8CAgL/AAAA/66urv/p6en/eHh4/0RERP9iYmL/u7u7///////9/f3//v7+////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"),
                     action: (event: any) => {
                         switch (event.type) {
                             case 'Click':
-                                console.log(
-                                    `mouse ${event.button} button pressed, state: ${event.buttonState}`
-                                );
-                                break;
-                            case 'DoubleClick':
-                                console.log(`mouse ${event.button} button pressed`);
-                                break;
-                            case 'Enter':
-                                console.log(
-                                    `mouse hovered tray at ${event.rect.position.x}, ${event.rect.position.y}`
-                                );
-                                break;
-                            case 'Move':
-                                console.log(
-                                    `mouse moved on tray at ${event.rect.position.x}, ${event.rect.position.y}`
-                                );
-                                break;
-                            case 'Leave':
-                                console.log(
-                                    `mouse left tray at ${event.rect.position.x}, ${event.rect.position.y}`
-                                );
+                                setIsEditing(true);
                                 break;
                         }
                     },
